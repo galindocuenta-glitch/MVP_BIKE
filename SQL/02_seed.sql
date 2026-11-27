@@ -1,10 +1,12 @@
 -- Semilla de datos de BS Bike Store.
--- Ejecutar DESPUÉS de schema.sql:  mysql -u root -p < SQL/schema.sql  y luego  mysql -u root -p < SQL/seed.sql
+-- Ejecutar DESPUÉS de 01_schema.sql:  mysql -u root -p < SQL/01_schema.sql  y luego  mysql -u root -p < SQL/02_seed.sql
 -- Es repetible: si el producto ya existe actualiza sus datos pero conserva el stock actual.
--- El administrador NO va aquí (llevaría una contraseña): se crea con  npm run admin:create  desde Backend/.
+-- El administrador NO va aquí (llevaría una contraseña): se crea con  pnpm run admin:create  desde Backend/.
 -- Generada desde ALL_PRODUCTS (Frontend/src/App.tsx): 24 productos.
 
 USE bs_bike_store;
+
+START TRANSACTION;
 
 INSERT INTO products (id, name, category, price, stock, description, image_url, gallery, specs, badge, active) VALUES
   (1, 'SANTA CRUZ V10 DH', 'Todo Terreno', 34500000, 8, 'La Santa Cruz V10 DH es una bicicleta de descenso de competición diseñada para ofrecer velocidad, control y estabilidad en los terrenos más exigentes.', NULL, JSON_ARRAY(), JSON_ARRAY(), 'premium', TRUE),
@@ -40,3 +42,5 @@ ON DUPLICATE KEY UPDATE
   image_url = COALESCE(nuevo.image_url, products.image_url),
   badge = nuevo.badge,
   active = TRUE;
+
+COMMIT;

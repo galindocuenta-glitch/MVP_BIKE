@@ -231,12 +231,6 @@ Validar pagos.
 Revisar comprobantes.
 Cambiar estado del pago.
 
-RESEÑAS
-
-Ver reseñas.
-Moderar reseñas.
-Aprobar/rechazar reseñas.
-
 FAVORITOS
 
 Consultar productos favoritos cuando corresponda.
@@ -381,34 +375,6 @@ IMPORTANTE:
 No invertir imágenes de productos de manera que se deformen visualmente.
 
 El cambio de tema debe tener una transición suave.
-
-Agregar un sistema de reseñas en la página.
-
-Los clientes deben poder:
-
-Calificar producto.
-Utilizar estrellas.
-Escribir comentario.
-Enviar reseña.
-
-Mostrar:
-
-★★★★★
-
-y comentarios de clientes.
-
-Cada reseña puede mostrar:
-
-Nombre.
-Fecha.
-Calificación.
-Comentario.
-
-También mostrar promedio:
-
-★★★★★ 4.8/5
-
-El administrador debe poder moderar las reseñas.
 
 IMPORTANTE.
 
@@ -605,7 +571,6 @@ Antes de finalizar, revisar TODO el proyecto y verificar:
 [ ] Orden menor → mayor.
 [ ] Orden mayor → menor.
 [ ] Favoritos funcionando.
-[ ] Reseñas funcionando.
 [ ] Modo claro funcionando.
 [ ] Modo oscuro funcionando.
 [ ] Texto visible en inputs.

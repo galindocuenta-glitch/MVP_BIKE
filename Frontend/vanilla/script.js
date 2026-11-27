@@ -8,95 +8,86 @@
 // ─── DATA ─────────────────────────────────────────────────────────────────────
 
 const PRODUCTS = [
-  { id:1,  name:'Trek Slash 9.9 XTR',              category:'Todo Terreno', price:17400000, stock:3,  rating:4.9, badge:'NUEVO',  img:'https://picsum.photos/seed/bike1/400/300',
+  { id:1,  name:'Trek Slash 9.9 XTR',              category:'Todo Terreno', price:17400000, stock:3,  badge:'NUEVO',  img:'https://picsum.photos/seed/bike1/400/300',
     description:'La Trek Slash 9.9 XTR es la enduro bike de carbono definitiva con 150mm de recorrido. Geometría Trail relajada, horquilla Fox 36 Factory y transmisión Shimano XTR.',
     specs:[{l:'Marco',v:'OCLV Mountain 800 Carbono'},{l:'Suspensión',v:'Fox 36 Factory 160mm'},{l:'Transmisión',v:'Shimano XTR M9100 12v'},{l:'Peso',v:'12.5 kg'},{l:'Rin',v:'29"'}],
     gallery:['https://picsum.photos/seed/bike1/800/600','https://picsum.photos/seed/bike1a/800/600','https://picsum.photos/seed/bike1b/800/600']
   },
-  { id:2,  name:'Trek Session 9.9',                category:'Todo Terreno', price:19800000, stock:0,  rating:4.8, badge:'PRO',    img:'https://picsum.photos/seed/bike2/400/300',
+  { id:2,  name:'Trek Session 9.9',                category:'Todo Terreno', price:19800000, stock:0,  badge:'PRO',    img:'https://picsum.photos/seed/bike2/400/300',
     description:'La Trek Session 9.9 es la bicicleta de descenso definitiva. OCLV Mountain 200mm de recorrido, Fox 40 Factory y llantas Bontrager Line G5.',
     specs:[{l:'Marco',v:'OCLV Mountain 800 Carbono'},{l:'Suspensión delantera',v:'Fox 40 Factory 203mm'},{l:'Transmisión',v:'Shimano Deore 12v'},{l:'Frenos',v:'Shimano Saint M820'}],
     gallery:['https://picsum.photos/seed/bike2/800/600','https://picsum.photos/seed/bike2a/800/600','https://picsum.photos/seed/bike2b/800/600']
   },
-  { id:3,  name:'Specialized S-Works Epic',        category:'Todo Terreno', price:18900000, stock:2,  rating:5.0, badge:'TOP',    img:'https://picsum.photos/seed/bike3/400/300',
+  { id:3,  name:'Specialized S-Works Epic',        category:'Todo Terreno', price:18900000, stock:2,  badge:'TOP',    img:'https://picsum.photos/seed/bike3/400/300',
     description:'La Specialized S-Works Epic es la bicicleta XC más rápida del mundo. FACT 12m Carbon, ruedas Roval y transmisión SRAM XX Eagle.',
     specs:[{l:'Marco',v:'FACT 12m Carbon'},{l:'Suspensión',v:'RockShox SID 110mm'},{l:'Transmisión',v:'SRAM XX Eagle 12v'},{l:'Peso',v:'9.1 kg'}],
     gallery:['https://picsum.photos/seed/bike3/800/600','https://picsum.photos/seed/bike3a/800/600']
   },
-  { id:4,  name:'Santa Cruz V10 CC',               category:'Todo Terreno', price:21500000, stock:4,  rating:4.7, badge:null,     img:'https://picsum.photos/seed/bike4/400/300',
+  { id:4,  name:'Santa Cruz V10 CC',               category:'Todo Terreno', price:21500000, stock:4,  badge:null,     img:'https://picsum.photos/seed/bike4/400/300',
     description:'La Santa Cruz V10 CC es la bicicleta de descenso favorita de los campeones mundiales. 215mm de recorrido, Fox 40 Factory.',
     specs:[{l:'Marco',v:'Carbono CC Monocasco'},{l:'Suspensión delantera',v:'Fox 40 Factory 203mm'},{l:'Transmisión',v:'SRAM X0 DH 7v'},{l:'Frenos',v:'SRAM Code RSC'}],
     gallery:['https://picsum.photos/seed/bike4/800/600','https://picsum.photos/seed/bike4a/800/600']
   },
-  { id:5,  name:'Trek Madone SLR 9',               category:'Ruta',        price:24900000, stock:2,  rating:5.0, badge:'ÉLITE',  img:'https://picsum.photos/seed/bike5/400/300',
+  { id:5,  name:'Trek Madone SLR 9',               category:'Ruta',        price:24900000, stock:2,  badge:'ÉLITE',  img:'https://picsum.photos/seed/bike5/400/300',
     description:'La Trek Madone SLR 9 es la bicicleta aerodinámica de competencia más avanzada de Trek. OCLV 800, Dura-Ace Di2, Aeolus RSL 65X.',
     specs:[{l:'Marco',v:'OCLV 800 Carbono IsoFlow'},{l:'Transmisión',v:'Shimano Dura-Ace Di2 12v'},{l:'Ruedas',v:'Bontrager Aeolus RSL 65X'},{l:'Peso',v:'7.2 kg'}],
     gallery:['https://picsum.photos/seed/bike5/800/600','https://picsum.photos/seed/bike5a/800/600']
   },
-  { id:6,  name:'Specialized S-Works Tarmac SL8',  category:'Ruta',        price:31500000, stock:0,  rating:4.9, badge:'PRO',    img:'https://picsum.photos/seed/bike6/400/300',
+  { id:6,  name:'Specialized S-Works Tarmac SL8',  category:'Ruta',        price:31500000, stock:0,  badge:'PRO',    img:'https://picsum.photos/seed/bike6/400/300',
     description:'La Specialized S-Works Tarmac SL8 redefine la bicicleta de ruta perfecta. FACT 12r ultraligero, Roval Rapide CLX II, SRAM Red eTap AXS.',
     specs:[{l:'Marco',v:'FACT 12r Carbon'},{l:'Transmisión',v:'SRAM Red eTap AXS 12v'},{l:'Ruedas',v:'Roval Rapide CLX II'},{l:'Peso',v:'6.8 kg'}],
     gallery:['https://picsum.photos/seed/bike6/800/600','https://picsum.photos/seed/bike6a/800/600']
   },
-  { id:7,  name:'Pinarello Dogma X',               category:'Ruta',        price:28900000, stock:1,  rating:4.8, badge:null,     img:'https://picsum.photos/seed/bike7/400/300',
+  { id:7,  name:'Pinarello Dogma X',               category:'Ruta',        price:28900000, stock:1,  badge:null,     img:'https://picsum.photos/seed/bike7/400/300',
     description:'La Pinarello Dogma X combina aerodinámica y confort. Marco de carbono Torayca T1100 3K, SRAM Red AXS, ruedas Zipp 454 NSW.',
     specs:[{l:'Marco',v:'Torayca T1100 3K Carbon'},{l:'Transmisión',v:'SRAM Red AXS 12v'},{l:'Ruedas',v:'Zipp 454 NSW'},{l:'Peso',v:'7.0 kg'}],
     gallery:['https://picsum.photos/seed/bike7/800/600','https://picsum.photos/seed/bike7a/800/600']
   },
-  { id:8,  name:'Canyon Aeroad CFR',               category:'Ruta',        price:22400000, stock:3,  rating:4.7, badge:'OFERTA', img:'https://picsum.photos/seed/bike8/400/300',
+  { id:8,  name:'Canyon Aeroad CFR',               category:'Ruta',        price:22400000, stock:3,  badge:'OFERTA', img:'https://picsum.photos/seed/bike8/400/300',
     description:'La Canyon Aeroad CFR es la bicicleta aerodinámica definitiva. Marco de carbono CFR integrado, Shimano Dura-Ace Di2, ruedas Zipp 808.',
     specs:[{l:'Marco',v:'VCLS 2.0 CFR Carbon'},{l:'Transmisión',v:'Shimano Dura-Ace Di2 12v'},{l:'Ruedas',v:'Zipp 808 NSW'},{l:'Peso',v:'6.9 kg'}],
     gallery:['https://picsum.photos/seed/bike8/800/600','https://picsum.photos/seed/bike8a/800/600']
   },
-  { id:9,  name:'Specialized Turbo Levo SL',       category:'Eléctrica',   price:19900000, stock:2,  rating:4.8, badge:'ECO',    img:'https://picsum.photos/seed/bike9/400/300',
+  { id:9,  name:'Specialized Turbo Levo SL',       category:'Eléctrica',   price:19900000, stock:2,  badge:'ECO',    img:'https://picsum.photos/seed/bike9/400/300',
     description:'La Specialized Turbo Levo SL redefine el e-MTB de enduro. Motor 2.2 de 90Nm, batería 700Wh, SRAM GX Eagle.',
     specs:[{l:'Motor',v:'Specialized 2.2 — 90Nm'},{l:'Batería',v:'700Wh integrada'},{l:'Autonomía',v:'Hasta 130 km'},{l:'Transmisión',v:'SRAM GX Eagle 12v'}],
     gallery:['https://picsum.photos/seed/bike9/800/600','https://picsum.photos/seed/bike9a/800/600']
   },
-  { id:10, name:'Trek Rail 9.9 XT',                category:'Eléctrica',   price:16800000, stock:1,  rating:4.6, badge:null,     img:'https://picsum.photos/seed/bike10/400/300',
+  { id:10, name:'Trek Rail 9.9 XT',                category:'Eléctrica',   price:16800000, stock:1,  badge:null,     img:'https://picsum.photos/seed/bike10/400/300',
     description:'La Trek Rail 9.9 XT e-MTB trail ligera y natural. Motor TQ-HPR50 50Nm, batería 360Wh, RockShox Lyrik, Shimano XT.',
     specs:[{l:'Motor',v:'TQ-HPR50 — 50Nm'},{l:'Batería',v:'360Wh'},{l:'Autonomía',v:'Hasta 95 km'},{l:'Horquilla',v:'RockShox Lyrik 140mm'}],
     gallery:['https://picsum.photos/seed/bike10/800/600','https://picsum.photos/seed/bike10a/800/600']
   },
-  { id:11, name:'Giant Trance X Advanced E+',      category:'Eléctrica',   price:14500000, stock:3,  rating:4.5, badge:null,     img:'https://picsum.photos/seed/bike11/400/300',
+  { id:11, name:'Giant Trance X Advanced E+',      category:'Eléctrica',   price:14500000, stock:3,  badge:null,     img:'https://picsum.photos/seed/bike11/400/300',
     description:'La Giant Trance X Advanced E+ con motor SyncDrive Pro2 de 85Nm, batería EnergyPak 625Wh y 130mm de recorrido.',
     specs:[{l:'Motor',v:'SyncDrive Pro2 — 85Nm'},{l:'Batería',v:'625Wh EnergyPak'},{l:'Autonomía',v:'Hasta 110 km'},{l:'Suspensión',v:'Doble 130mm'}],
     gallery:['https://picsum.photos/seed/bike11/800/600','https://picsum.photos/seed/bike11a/800/600']
   },
-  { id:12, name:'Cannondale Moterra Neo',           category:'Eléctrica',   price:15900000, stock:2,  rating:4.7, badge:'NUEVO',  img:'https://picsum.photos/seed/bike12/400/300',
+  { id:12, name:'Cannondale Moterra Neo',           category:'Eléctrica',   price:15900000, stock:2,  badge:'NUEVO',  img:'https://picsum.photos/seed/bike12/400/300',
     description:'La Cannondale Moterra Neo con motor Bosch Performance CX 85Nm, batería 750Wh, marco de aluminio SmartForm C1.',
     specs:[{l:'Motor',v:'Bosch Performance CX — 85Nm'},{l:'Batería',v:'750Wh PowerTube'},{l:'Autonomía',v:'Hasta 140 km'},{l:'Marco',v:'SmartForm C1 Aluminio'}],
     gallery:['https://picsum.photos/seed/bike12/800/600','https://picsum.photos/seed/bike12a/800/600']
   },
-  { id:13, name:'Trek Precaliber 20',               category:'Infantil',    price:1890000,  stock:5,  rating:4.8, badge:null,     img:'https://picsum.photos/seed/bike13/400/300',
+  { id:13, name:'Trek Precaliber 20',               category:'Infantil',    price:1890000,  stock:5,  badge:null,     img:'https://picsum.photos/seed/bike13/400/300',
     description:'La Trek Precaliber 20 es la bicicleta perfecta para niños que quieren rodar como los grandes. Marco Alpha aluminio, 20" y 21 velocidades.',
     specs:[{l:'Marco',v:'Alpha Aluminio'},{l:'Frenos',v:'V-Brake'},{l:'Rin',v:'20"'},{l:'Velocidades',v:'21v'},{l:'Edad recomendada',v:'6–10 años'}],
     gallery:['https://picsum.photos/seed/bike13/800/600','https://picsum.photos/seed/bike13a/800/600']
   },
-  { id:14, name:'Specialized Riprock 24',           category:'Infantil',    price:2100000,  stock:4,  rating:4.7, badge:null,     img:'https://picsum.photos/seed/bike14/400/300',
+  { id:14, name:'Specialized Riprock 24',           category:'Infantil',    price:2100000,  stock:4,  badge:null,     img:'https://picsum.photos/seed/bike14/400/300',
     description:'La Specialized Riprock 24 tiene geometría relajada, llantas gruesas y geometría fácil de manejar para niños entre 8 y 13 años.',
     specs:[{l:'Marco',v:'A1 Premium Aluminio'},{l:'Frenos',v:'Shimano Hidráulico'},{l:'Rin',v:'24"'},{l:'Transmisión',v:'Shimano 8v'}],
     gallery:['https://picsum.photos/seed/bike14/800/600','https://picsum.photos/seed/bike14a/800/600']
   },
-  { id:15, name:'Giant ARX 24',                    category:'Infantil',    price:1650000,  stock:6,  rating:4.6, badge:'OFERTA', img:'https://picsum.photos/seed/bike15/400/300',
+  { id:15, name:'Giant ARX 24',                    category:'Infantil',    price:1650000,  stock:6,  badge:'OFERTA', img:'https://picsum.photos/seed/bike15/400/300',
     description:'La Giant ARX 24 es una bicicleta de carretera para niños con marco ALUXX, SRAM 8v y frenos de disco mecánico.',
     specs:[{l:'Marco',v:'ALUXX Aluminio'},{l:'Frenos',v:'Tektro Disco Mecánico'},{l:'Rin',v:'24"'},{l:'Transmisión',v:'SRAM 8v'}],
     gallery:['https://picsum.photos/seed/bike15/800/600','https://picsum.photos/seed/bike15a/800/600']
   },
-  { id:16, name:'Canyon Grand Canyon:ON 29',       category:'Infantil',    price:1990000,  stock:3,  rating:4.5, badge:null,     img:'https://picsum.photos/seed/bike16/400/300',
+  { id:16, name:'Canyon Grand Canyon:ON 29',       category:'Infantil',    price:1990000,  stock:3,  badge:null,     img:'https://picsum.photos/seed/bike16/400/300',
     description:'La Canyon Grand Canyon:ON 29 para niños mayores con motor Fazua y 29 pulgadas. Ideal para iniciarse en el mundo e-MTB.',
     specs:[{l:'Marco',v:'Aluminio 6061'},{l:'Motor',v:'Fazua Ride 50'},{l:'Batería',v:'252Wh'},{l:'Rin',v:'29"'}],
     gallery:['https://picsum.photos/seed/bike16/800/600','https://picsum.photos/seed/bike16a/800/600']
   },
-];
-
-const REVIEWS_DATA = [
-  { name:'Carlos Andrés Ospina',   date:'Agosto 2026',      rating:5, bike:'Trek Slash 9.9 XTR',       comment:'Increíble bicicleta. La compré para el cerro El Ávila y superó todas mis expectativas. La suspensión absorbe todo y la transmisión XTR es perfecta. El equipo de BS me asesoró muy bien desde el principio.' },
-  { name:'Valentina Ríos Herrera', date:'Julio 2026',       rating:5, bike:'S-Works Tarmac SL8',       comment:'La Tarmac SL8 es una obra de arte. Liviana, rígida y aerodinámica. La recomiendo 100% para ciclovía y entrenamientos en carretera. El servicio posventa de BS es excelente.' },
-  { name:'Sebastián Gómez Jaramillo', date:'Septiembre 2026', rating:5, bike:'Specialized Turbo Levo', comment:'Me cambió la vida. Puedo subir el Alto de Patios sin morir en el intento. La e-MTB es perfecta para quienes queremos disfrutar sin sufrir. ¡Gracias BS Bike Store!' },
-  { name:'Marcela Torres Agudelo', date:'Agosto 2026',      rating:4, bike:'Trek Precaliber 20',       comment:'Compré la Precaliber para mi hija y le encantó. Llegó bien embalada y el ensamble fue sencillo. La calidad es superior a otras marcas que probé.' },
-  { name:'Jhon Alexander Peña',    date:'Julio 2026',       rating:5, bike:'Santa Cruz V10 CC',        comment:'Para los que hacemos descenso en La Cuchilla, esta V10 es la bestia. El soporte de BS fue impecable, me explicaron cada componente antes de comprar. Sin duda la mejor inversión.' },
-  { name:'Diana Milena Castillo',  date:'Septiembre 2026',  rating:4, bike:'Trek Rail 9.9 XT',         comment:'La uso para ir al trabajo todos los días en Bogotá. Con la batería llegó sin problema desde Suba hasta Chapinero. Muy satisfecha con la compra y el equipo de BS.' },
 ];
 
 const COLOMBIA_DEPTS = {
@@ -152,12 +143,10 @@ const state = {
   cart:          [],   // { id, name, price, img, qty }
   wishlist:      [],   // product ids
   currentUser:   null, // { name, email, role }
-  reviews:       [...REVIEWS_DATA],
   activeCategory:'Todas',
   priceMin:      null,
   priceMax:      null,
   sortOrder:     'default',
-  selectedRating: 5,
   checkoutStep:  1,
   activeProductId: null,
   activeGalleryIdx: 0,
@@ -170,16 +159,6 @@ const $$ = sel => document.querySelectorAll(sel);
 
 function formatCOP(n) {
   return '$' + n.toLocaleString('es-CO');
-}
-
-function starsHTML(rating) {
-  const full = Math.floor(rating);
-  const half = rating - full >= 0.5;
-  let s = '';
-  for (let i = 0; i < full; i++) s += '★';
-  if (half) s += '☆';
-  while (s.length < 5) s += '☆';
-  return s;
 }
 
 let toastTimer = null;
@@ -435,10 +414,6 @@ function renderProducts() {
         <div class="product-info">
           <span class="product-cat">${p.category}</span>
           <span class="product-name">${p.name}</span>
-          <div class="product-rating">
-            <span class="stars">${starsHTML(p.rating)}</span>
-            <span class="rating-val">${p.rating.toFixed(1)}</span>
-          </div>
           <span class="product-price">${formatCOP(p.price)}</span>
         </div>
         <div class="product-footer">
@@ -494,10 +469,6 @@ function openProductModal(productId) {
     <div class="product-detail-info">
       <span class="product-detail-cat">${p.category}</span>
       <h2 class="product-detail-name">${p.name}</h2>
-      <div class="product-rating">
-        <span class="stars">${starsHTML(p.rating)}</span>
-        <span class="rating-val">${p.rating.toFixed(1)}</span>
-      </div>
       <span class="product-detail-price">${formatCOP(p.price)}</span>
       <div class="detail-tabs">
         <button class="detail-tab active" onclick="switchDetailTab('descripcion',this)">Descripción</button>
@@ -636,46 +607,6 @@ function updateAuthUI() {
   $('admin-btn').style.display  = (loggedIn && state.currentUser.role === 'admin') ? '' : 'none';
 }
 
-// ─── REVIEWS ─────────────────────────────────────────────────────────────────
-
-function renderReviews() {
-  $('reviews-grid').innerHTML = state.reviews.map(r => `
-    <div class="review-card">
-      <span class="stars">${starsHTML(r.rating)}</span>
-      <p>"${r.comment}"</p>
-      <div class="reviewer-name">${r.name}</div>
-      <div class="reviewer-meta">${r.bike} · ${r.date}</div>
-    </div>
-  `).join('');
-}
-
-function pickStar(v) {
-  state.selectedRating = v;
-  $$('.star-pick').forEach(s => {
-    s.classList.toggle('active', parseInt(s.dataset.v) <= v);
-  });
-}
-
-function submitReview(e) {
-  e.preventDefault();
-  const name    = $('rv-name').value.trim();
-  const bike    = $('rv-bike').value.trim();
-  const comment = $('rv-comment').value.trim();
-
-  if (!name || !bike || !comment) return;
-
-  const now = new Date();
-  const months = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-  const date = months[now.getMonth()] + ' ' + now.getFullYear();
-
-  state.reviews.unshift({ name, bike, comment, rating: state.selectedRating, date });
-  renderReviews();
-  e.target.reset();
-  state.selectedRating = 5;
-  pickStar(5);
-  showToast('Reseña publicada. ¡Gracias!', 'success');
-}
-
 // ─── CONTACT ─────────────────────────────────────────────────────────────────
 
 function submitContact(e) {
@@ -795,7 +726,6 @@ function renderAdminTables() {
   renderOrdersTable();
   renderProductsAdminTable();
   renderInventoryTable();
-  renderReviewsAdminTable();
   renderReportsTable();
   renderPaymentsTable();
 }
@@ -832,7 +762,6 @@ function renderProductsAdminTable() {
       <td>${p.category}</td>
       <td>${formatCOP(p.price)}</td>
       <td>${p.stock}</td>
-      <td>${p.rating} ★</td>
       <td>
         <button class="btn-table" onclick="showToast('Editando ${p.name.replace(/'/g,'')}')">Editar</button>
         <button class="btn-table danger" onclick="showToast('Producto eliminado','error')">Eliminar</button>
@@ -852,27 +781,6 @@ function renderInventoryTable() {
       <td><button class="btn-table" onclick="showToast('Actualizando stock de ${p.name.replace(/'/g,'')}')">Actualizar</button></td>
     </tr>
   `).join('');
-}
-
-function renderReviewsAdminTable() {
-  const tbody = $('reviews-admin-tbody');
-  tbody.innerHTML = state.reviews.map((r, i) => `
-    <tr>
-      <td>${r.name}</td>
-      <td>${r.bike}</td>
-      <td>${starsHTML(r.rating)} ${r.rating}</td>
-      <td style="max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.comment}</td>
-      <td>${r.date}</td>
-      <td><button class="btn-table danger" onclick="deleteReview(${i})">Eliminar</button></td>
-    </tr>
-  `).join('');
-}
-
-function deleteReview(idx) {
-  state.reviews.splice(idx, 1);
-  renderReviews();
-  renderReviewsAdminTable();
-  showToast('Reseña eliminada');
 }
 
 function renderReportsTable() {
@@ -916,7 +824,6 @@ function openProductForm() {
 
 function init() {
   renderProducts();
-  renderReviews();
   updateAuthUI();
 }
 

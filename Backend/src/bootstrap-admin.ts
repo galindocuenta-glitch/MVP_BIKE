@@ -12,7 +12,7 @@ const adminConfigSchema = z.object({
 /**
  * Al arrancar la API, crea el administrador inicial si todavía no existe.
  * Lee ADMIN_NAME, ADMIN_EMAIL y ADMIN_PASSWORD del entorno (Backend/.env). Si el correo ya está
- * registrado no toca nada (no cambia su clave ni su rol): para eso existe `npm run admin:create`.
+ * registrado no toca nada (no cambia su clave ni su rol): para eso existe `pnpm run admin:create`.
  * Nunca detiene la API: ante cualquier problema lo avisa en consola y sigue.
  */
 export async function ensureInitialAdmin(): Promise<void> {

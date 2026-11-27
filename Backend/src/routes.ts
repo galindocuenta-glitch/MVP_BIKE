@@ -1,11 +1,12 @@
 import { Router, type NextFunction, type Request, type Response } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import bcrypt from 'bcryptjs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise'
 import { z } from 'zod'
 import { createToken, optionalAuth, requireAdmin, requireAuth, type AuthUser } from './auth.js'
 import { pool } from './db.js'
+import { isPasswordResetEmailConfigured, sendPasswordResetEmail } from './password-reset-mail.js'
 
 export const router = Router()
 
@@ -28,15 +29,70 @@ const registerSchema = z.object({
   termsAccepted: z.literal(true, { error: 'Debes aceptar los términos y la política de privacidad.' }),
 })
 
+const passwordResetRequestSchema = z.object({
+  email: z.string().trim().email().max(190),
+})
+
+const passwordResetSchema = z.object({
+  token: z.string().regex(/^[a-f0-9]{64}$/i),
+  password: z.string()
+    .min(12, 'La contraseña debe tener al menos 12 caracteres.')
+    .max(72, 'La contraseña no puede superar 72 caracteres.')
+    .regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/, 'Usa mayúsculas, minúsculas, un número y un símbolo.')
+    .refine((value) => Buffer.byteLength(value, 'utf8') <= 72, 'La contraseña supera el tamaño máximo permitido.'),
+})
+
+const productSpecsSchema = z.preprocess((value) => {
+  if (typeof value !== 'string') return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    return value
+  }
+}, z.array(z.object({
+  label: z.string().trim().min(1, 'La propiedad es obligatoria.').max(120, 'La propiedad no puede superar 120 caracteres.'),
+  value: z.string().trim().min(1, 'El valor es obligatorio.').max(300, 'El valor no puede superar 300 caracteres.'),
+})).max(40).superRefine((specs, context) => {
+  const labels = new Set<string>()
+  specs.forEach((spec, index) => {
+    const key = spec.label.toLocaleLowerCase('es')
+    if (labels.has(key)) {
+      context.addIssue({ code: 'custom', path: [index, 'label'], message: 'No repitas propiedades en las especificaciones.' })
+    }
+    labels.add(key)
+  })
+}))
+
+const isAllowedProductImage = (value: string | null | undefined): boolean => {
+  if (value == null || value === '' || value.startsWith('data:image/')) return true
+  if (value.startsWith('/') && !value.startsWith('//')) return true
+  try {
+    const url = new URL(value)
+    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname)
+  } catch {
+    return false
+  }
+}
+
 const productSchema = z.object({
-  name: z.string().trim().min(2).max(180),
-  category: z.string().trim().min(2).max(80),
-  price: z.number().int().positive(),
-  stock: z.number().int().min(0),
-  description: z.string().trim().max(5000).default(''),
-  imageUrl: z.string().trim().max(900_000).nullable().optional(),
-  gallery: z.array(z.string().trim().max(1000)).max(20).default([]),
-  specs: z.array(z.object({ label: z.string().trim().max(120), value: z.string().trim().max(300) })).max(40).default([]),
+  name: z.string().trim().min(2, 'El nombre debe tener al menos 2 caracteres.').max(180, 'El nombre no puede superar 180 caracteres.'),
+  category: z.string().trim().min(2, 'La categoría es obligatoria.').max(80, 'La categoría no puede superar 80 caracteres.'),
+  price: z.preprocess(
+    (value) => typeof value === 'string' && value.trim() !== '' ? Number(value) : value,
+    z.number().int('El precio debe ser un número entero.').min(1, 'El precio debe ser mayor que cero.').max(Number.MAX_SAFE_INTEGER, 'El precio supera el máximo permitido.'),
+  ),
+  stock: z.preprocess(
+    (value) => typeof value === 'string' && value.trim() !== '' ? Number(value) : value,
+    z.number().int('El inventario debe ser un número entero.').min(0, 'El inventario no puede ser negativo.').max(4_294_967_295, 'El inventario supera el máximo permitido.'),
+  ),
+  description: z.string().trim().max(5000, 'La descripción no puede superar 5.000 caracteres.').default(''),
+  imageUrl: z.preprocess(
+    (value) => typeof value === 'string' && value.trim() === '' ? null : value,
+    z.string().trim().max(900_000, 'La URL o imagen supera el tamaño permitido.').nullable().optional()
+    .refine(isAllowedProductImage, 'La imagen debe ser una URL HTTP/HTTPS válida o una imagen local existente.'),
+  ),
+  gallery: z.array(z.string().trim().max(1000, 'Cada imagen de galería no puede superar 1.000 caracteres.')).max(20).default([]),
+  specs: productSpecsSchema.default([]),
   badge: z.string().trim().max(80).nullable().optional(),
   active: z.boolean().default(true),
 })
@@ -55,11 +111,42 @@ const orderSchema = z.object({
   }),
 })
 
-const reviewSchema = z.object({
-  productId: z.number().int().positive(),
-  rating: z.number().int().min(1).max(5),
-  comment: z.string().trim().min(10).max(2000),
-})
+function parseWishlistProductIds(value: unknown): number[] {
+  let parsed = value
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value) as unknown
+    } catch {
+      throw new HttpError(500, 'La lista de deseos guardada no tiene un formato válido.')
+    }
+  }
+  const result = z.array(z.number().int().positive().refine(Number.isSafeInteger)).safeParse(parsed)
+  if (!result.success) throw new HttpError(500, 'La lista de deseos guardada no tiene un formato válido.')
+  return result.data
+}
+
+function toSafeAmount(value: bigint): number {
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new HttpError(400, 'El total del pedido supera el monto permitido.')
+  }
+  return Number(value)
+}
+
+function calculateDiscountedUnitPrice(price: number | string, discount: number): number {
+  const amount = (BigInt(price) * BigInt(100 - discount) + 50n) / 100n
+  return toSafeAmount(amount)
+}
+
+function calculateTax(subtotal: bigint, taxRatePercent: number): bigint {
+  const rate = BigInt(taxRatePercent)
+  return (subtotal * rate + 50n) / 100n
+}
+
+function toOrderStatus(status: string): string {
+  if (status === 'paid') return 'processing'
+  if (status === 'fulfilled') return 'delivered'
+  return status
+}
 
 const wishlistSchema = z.object({
   productId: z.number().int().positive(),
@@ -77,7 +164,8 @@ const cartSyncSchema = z.object({
 })
 
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false })
-const reviewLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false })
+const forgotPasswordLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false })
+const resetPasswordLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false })
 const appointmentLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false })
 const chatLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: 'draft-7', legacyHeaders: false })
 const chatSessionIdSchema = z.string().uuid()
@@ -88,18 +176,9 @@ const sessionCookieOptions = {
   path: '/api',
 }
 const activeOfferJoin = `
-  LEFT JOIN (
-    SELECT product_id, offer_id, offer_title, discount
-    FROM (
-      SELECT op.product_id, o.id AS offer_id, o.title AS offer_title, o.discount,
-        ROW_NUMBER() OVER (PARTITION BY op.product_id ORDER BY o.discount DESC, o.id) AS offer_rank
-      FROM offer_products op
-      JOIN offers o ON o.id = op.offer_id
-      WHERE o.active = 1 AND o.valid_from <= CURRENT_DATE()
-        AND (o.valid_until IS NULL OR o.valid_until >= CURRENT_DATE())
-    ) ranked_offers
-    WHERE offer_rank = 1
-  ) active_offer ON active_offer.product_id = p.id
+  LEFT JOIN offers active_offer ON active_offer.id = p.offer_id
+    AND active_offer.active = 1 AND active_offer.valid_from <= CURRENT_DATE()
+    AND (active_offer.valid_until IS NULL OR active_offer.valid_until >= CURRENT_DATE())
 `
 
 router.get('/health', asyncRoute(async (_req, res) => {
@@ -195,13 +274,13 @@ async function getChatReply(
       return { message: 'Para consultar tus pedidos, inicia sesión y abre “Mis pedidos” desde el menú de tu cuenta. Así protegemos la información de tus compras.', offerEscalation: true }
     }
     const [orders] = await connection.execute<(RowDataPacket & { id: number; status: string; createdAt: string })[]>(
-      'SELECT id, status, created_at AS createdAt FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 5',
+      "SELECT id, status, created_at AS createdAt FROM orders WHERE user_id = ? AND status <> 'cart' ORDER BY created_at DESC LIMIT 5",
       [userId],
     )
     if (!orders.length) return { message: 'No encuentro pedidos asociados a tu cuenta todavía. Si necesitas ayuda, puedo avisar a un asesor.', offerEscalation: true }
     const labels: Record<string, string> = {
-      pending: 'Pendiente', processing: 'Confirmado · en preparación',
-      shipped: 'Enviado', delivered: 'Entregado', cancelled: 'Cancelado',
+      pending: 'Pendiente', paid: 'Confirmado · en preparación',
+      fulfilled: 'Entregado', cancelled: 'Cancelado',
     }
     const summary = orders.map((order) =>
       `• Pedido #${order.id}: ${labels[order.status] ?? order.status} · ${new Date(order.createdAt).toLocaleDateString('es-CO')}`
@@ -380,7 +459,10 @@ router.get('/admin/notifications', requireAuth, requireAdmin, asyncRoute(async (
     criticalProducts: number
   })[]>(`
     SELECT
-      (SELECT COUNT(*) FROM orders WHERE status = 'pending') AS pendingOrders,
+      (SELECT COUNT(*)
+       FROM orders o
+       JOIN invoices i ON i.order_id = o.id
+       WHERE i.payment_status = 'pending' AND o.status NOT IN ('cancelled', 'cart')) AS pendingOrders,
       (SELECT COUNT(*) FROM service_appointments WHERE status = 'pending') AS pendingAppointments,
       (SELECT COUNT(*) FROM chat_sessions WHERE escalation_requested = 1) AS escalations,
       (SELECT COUNT(*) FROM products WHERE active = 1 AND stock <= 3) AS criticalProducts
@@ -507,6 +589,114 @@ router.patch('/admin/appointments/:id/status', requireAuth, requireAdmin, asyncR
   res.json({ id, status })
 }))
 
+router.post('/auth/forgot-password', forgotPasswordLimiter, asyncRoute(async (req, res) => {
+  const { email: submittedEmail } = passwordResetRequestSchema.parse(req.body)
+  if (!isPasswordResetEmailConfigured()) {
+    throw new HttpError(503, 'El servicio de correo para recuperación de contraseña no está configurado.')
+  }
+  const email = submittedEmail.toLowerCase()
+  const connection = await pool.getConnection()
+  let resetRequest: { name: string; email: string; token: string } | null = null
+
+  try {
+    await connection.beginTransaction()
+    const [users] = await connection.execute<(RowDataPacket & { id: number; name: string; email: string })[]>(
+      'SELECT id, name, email FROM users WHERE email = ? AND active = 1 LIMIT 1 FOR UPDATE',
+      [email],
+    )
+    const account = users[0]
+    if (account) {
+      const token = randomBytes(32).toString('hex')
+      const tokenHash = createHash('sha256').update(token).digest('hex')
+      await connection.execute(
+        'UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE user_id = ? AND used_at IS NULL',
+        [account.id],
+      )
+      await connection.execute(
+        'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE))',
+        [account.id, tokenHash],
+      )
+      resetRequest = { name: account.name, email: account.email, token }
+    }
+    await connection.commit()
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
+
+  if (resetRequest) {
+    const { email: recipient, name, token } = resetRequest
+    void sendPasswordResetEmail(recipient, name, token).catch((error: unknown) => {
+      const code = typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: string }).code ?? 'MAIL_DELIVERY_FAILED')
+        : 'MAIL_DELIVERY_FAILED'
+      console.error('No fue posible enviar el correo de restablecimiento.', { code })
+    })
+  }
+
+  res.status(202).json({
+    message: 'Si el correo está asociado a una cuenta activa, recibirás instrucciones para restablecer la contraseña.',
+  })
+}))
+
+router.post('/auth/reset-password', resetPasswordLimiter, asyncRoute(async (req, res) => {
+  const input = passwordResetSchema.parse(req.body)
+  const passwordHash = await bcrypt.hash(input.password, 12)
+  const tokenHash = createHash('sha256').update(input.token.toLowerCase()).digest('hex')
+  const connection = await pool.getConnection()
+
+  try {
+    await connection.beginTransaction()
+    const [tokenOwners] = await connection.execute<(RowDataPacket & { userId: number })[]>(
+      'SELECT user_id AS userId FROM password_reset_tokens WHERE token_hash = ? LIMIT 1',
+      [tokenHash],
+    )
+    const tokenOwner = tokenOwners[0]
+    if (!tokenOwner) throw new HttpError(400, 'El enlace no es válido o ha expirado.')
+
+    const [users] = await connection.execute<(RowDataPacket & { id: number })[]>(
+      'SELECT id FROM users WHERE id = ? AND active = 1 LIMIT 1 FOR UPDATE',
+      [tokenOwner.userId],
+    )
+    if (!users[0]) throw new HttpError(400, 'El enlace no es válido o ha expirado.')
+
+    const [tokens] = await connection.execute<(RowDataPacket & { id: number })[]>(
+      'SELECT id FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP LIMIT 1 FOR UPDATE',
+      [tokenHash],
+    )
+    const resetToken = tokens[0]
+    if (!resetToken) throw new HttpError(400, 'El enlace no es válido o ha expirado.')
+
+    const [consumed] = await connection.execute<ResultSetHeader>(
+      'UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE id = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP',
+      [resetToken.id],
+    )
+    if (consumed.affectedRows !== 1) throw new HttpError(400, 'El enlace no es válido o ha expirado.')
+
+    const [updatedUser] = await connection.execute<ResultSetHeader>(
+      'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ? AND active = 1',
+      [passwordHash, tokenOwner.userId],
+    )
+    if (updatedUser.affectedRows !== 1) throw new HttpError(400, 'El enlace no es válido o ha expirado.')
+
+    await connection.execute(
+      'UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE user_id = ? AND id <> ? AND used_at IS NULL',
+      [tokenOwner.userId, resetToken.id],
+    )
+    await connection.commit()
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
+
+  res.clearCookie('bs-bike-store-session', sessionCookieOptions)
+  res.json({ message: 'La contraseña se actualizó. Inicia sesión con tu nueva contraseña.' })
+}))
+
 router.post('/auth/register', loginLimiter, asyncRoute(async (req, res) => {
   const parsed = registerSchema.safeParse(req.body)
   if (!parsed.success) {
@@ -550,8 +740,8 @@ router.post('/auth/register', loginLimiter, asyncRoute(async (req, res) => {
 
 router.post('/auth/login', loginLimiter, asyncRoute(async (req, res) => {
   const input = z.object({ email: z.string().email(), password: z.string().min(1).max(72) }).parse(req.body)
-  const [rows] = await pool.execute<(RowDataPacket & { id: number; name: string; email: string; role: AuthUser['role']; password_hash: string; active: boolean })[]>(
-    'SELECT id, name, email, role, password_hash, active FROM users WHERE email = ? LIMIT 1',
+  const [rows] = await pool.execute<(RowDataPacket & { id: number; name: string; email: string; role: AuthUser['role']; password_hash: string; active: boolean; token_version: number })[]>(
+    'SELECT id, name, email, role, password_hash, active, token_version FROM users WHERE email = ? LIMIT 1',
     [input.email.toLowerCase()],
   )
   const account = rows[0]
@@ -560,7 +750,7 @@ router.post('/auth/login', loginLimiter, asyncRoute(async (req, res) => {
   }
   if (!account.active) throw new HttpError(403, 'Esta cuenta está deshabilitada.')
   const user: AuthUser = { id: account.id, name: account.name, email: account.email, role: account.role }
-  res.cookie('bs-bike-store-session', createToken(user), sessionCookieOptions)
+  res.cookie('bs-bike-store-session', createToken(user, account.token_version), sessionCookieOptions)
   res.json({ user })
 }))
 
@@ -574,9 +764,11 @@ router.get('/cart/:userId', requireAuth, asyncRoute(async (req, res) => {
   const userId = z.coerce.number().int().positive().parse(req.params.userId)
   if (req.user!.role !== 'client' || userId !== req.user!.id) throw new HttpError(403, 'No tienes acceso a este carrito.')
   const [items] = await pool.execute<RowDataPacket[]>(
-    `SELECT p.id, p.name, p.category, p.price, p.image_url AS img, ci.quantity AS qty
-     FROM cart_items ci JOIN products p ON p.id = ci.product_id
-     WHERE ci.user_id = ? ORDER BY ci.updated_at, ci.id`,
+    `SELECT p.id, p.name, p.category, p.price, p.image_url AS img, oi.quantity AS qty
+     FROM orders o
+     JOIN order_items oi ON oi.order_id = o.id
+     JOIN products p ON p.id = oi.product_id
+     WHERE o.user_id = ? AND o.status = 'cart' ORDER BY oi.id`,
     [req.user!.id],
   )
   res.json({ items })
@@ -588,11 +780,63 @@ router.post('/cart', requireAuth, asyncRoute(async (req, res) => {
   const connection = await pool.getConnection()
   try {
     await connection.beginTransaction()
-    await connection.execute('DELETE FROM cart_items WHERE user_id = ?', [req.user!.id])
+    const [users] = await connection.execute<RowDataPacket[]>(
+      'SELECT id FROM users WHERE id = ? FOR UPDATE',
+      [req.user!.id],
+    )
+    if (!users.length) throw new HttpError(401, 'La cuenta ya no está disponible.')
+    const productIds = items.map((item) => item.productId).sort((a, b) => a - b)
+    if (productIds.length) {
+      const [products] = await connection.execute<(RowDataPacket & { id: number; stock: number })[]>(
+        `SELECT id, stock FROM products
+         WHERE active = 1 AND id IN (${productIds.map(() => '?').join(', ')})
+         ORDER BY id FOR UPDATE`,
+        productIds,
+      )
+      if (products.length !== items.length) throw new HttpError(400, 'Uno o más productos ya no están disponibles.')
+      const stockById = new Map(products.map((product) => [product.id, product.stock]))
+      for (const item of items) {
+        if (item.quantity > Number(stockById.get(item.productId))) {
+          throw new HttpError(409, `Inventario insuficiente para el producto ${item.productId}.`)
+        }
+      }
+    }
+    const [carts] = await connection.execute<(RowDataPacket & { id: number })[]>(
+      "SELECT id FROM orders WHERE user_id = ? AND status = 'cart' FOR UPDATE",
+      [req.user!.id],
+    )
+    let cartOrderId = carts[0]?.id
+    if (!items.length) {
+      if (cartOrderId) await connection.execute('DELETE FROM orders WHERE id = ?', [cartOrderId])
+      await connection.commit()
+      res.json({ ok: true })
+      return
+    }
+    if (cartOrderId) {
+      await connection.execute(
+        `DELETE FROM order_items WHERE order_id = ? AND product_id NOT IN (${items.map(() => '?').join(', ')})`,
+        [cartOrderId, ...items.map((item) => item.productId)],
+      )
+      await connection.execute('UPDATE orders SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [cartOrderId])
+    } else {
+      const [result] = await connection.execute<ResultSetHeader>(
+        `INSERT INTO orders (
+          user_id, status, total, shipping_name, shipping_phone, shipping_department,
+          shipping_city, shipping_address, shipping_notes
+        ) VALUES (?, 'cart', 0, '', '', '', '', '', NULL)`,
+        [req.user!.id],
+      )
+      cartOrderId = result.insertId
+    }
     for (const item of items) {
       const [result] = await connection.execute<ResultSetHeader>(
-        'INSERT INTO cart_items (user_id, product_id, quantity) SELECT ?, id, ? FROM products WHERE id = ?',
-        [req.user!.id, item.quantity, item.productId],
+        `INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity)
+         SELECT ?, id, name, price, ? FROM products WHERE id = ? AND active = 1
+         ON DUPLICATE KEY UPDATE
+           product_name = VALUES(product_name),
+           unit_price = VALUES(unit_price),
+           quantity = VALUES(quantity)`,
+        [cartOrderId, item.quantity, item.productId],
       )
       if (!result.affectedRows) throw new HttpError(400, `No encontramos el producto ${item.productId}.`)
     }
@@ -610,8 +854,34 @@ router.delete('/cart/:userId/:productId', requireAuth, asyncRoute(async (req, re
   const userId = z.coerce.number().int().positive().parse(req.params.userId)
   const productId = z.coerce.number().int().positive().parse(req.params.productId)
   if (req.user!.role !== 'client' || userId !== req.user!.id) throw new HttpError(403, 'No tienes acceso a este carrito.')
-  await pool.execute('DELETE FROM cart_items WHERE user_id = ? AND product_id = ?', [req.user!.id, productId])
-  res.status(204).end()
+  const connection = await pool.getConnection()
+  try {
+    await connection.beginTransaction()
+    await connection.execute('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId])
+    const [carts] = await connection.execute<(RowDataPacket & { id: number })[]>(
+      "SELECT id FROM orders WHERE user_id = ? AND status = 'cart' FOR UPDATE",
+      [userId],
+    )
+    if (carts[0]) {
+      await connection.execute(
+        'DELETE FROM order_items WHERE order_id = ? AND product_id = ?',
+        [carts[0].id, productId],
+      )
+      const [remaining] = await connection.execute<RowDataPacket[]>(
+        'SELECT id FROM order_items WHERE order_id = ? LIMIT 1',
+        [carts[0].id],
+      )
+      if (!remaining.length) await connection.execute('DELETE FROM orders WHERE id = ?', [carts[0].id])
+      else await connection.execute('UPDATE orders SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [carts[0].id])
+    }
+    await connection.commit()
+    res.status(204).end()
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
 }))
 
 router.get('/wishlist/:userId', requireAuth, asyncRoute(async (req, res) => {
@@ -621,17 +891,19 @@ router.get('/wishlist/:userId', requireAuth, asyncRoute(async (req, res) => {
   const [items] = await pool.execute<RowDataPacket[]>(
     `SELECT p.id, p.name, p.category, p.price AS originalPrice,
       COALESCE(ROUND(p.price * (100 - COALESCE(active_offer.discount, 0)) / 100), p.price) AS price,
-      active_offer.offer_id AS offerId, active_offer.offer_title AS offerTitle,
+      active_offer.id AS offerId, active_offer.title AS offerTitle,
       active_offer.discount AS offerDiscount, p.stock, p.description, p.image_url AS img,
       p.gallery, p.specs, p.badge, p.sold_count AS soldCount,
-      COALESCE((SELECT ROUND(AVG(r.rating), 1) FROM reviews r WHERE r.product_id = p.id AND r.approved = 1), 0) AS rating,
-      (SELECT COUNT(*) FROM reviews r WHERE r.product_id = p.id AND r.approved = 1) AS reviews,
       p.created_at AS createdAt
-     FROM user_wishlist w
-     JOIN products p ON p.id = w.product_id
+     FROM users u
+     JOIN JSON_TABLE(u.wishlist_product_ids, '$[*]' COLUMNS (
+       wishlist_position FOR ORDINALITY,
+       product_id BIGINT UNSIGNED PATH '$'
+     )) wishlist_item ON TRUE
+     JOIN products p ON p.id = wishlist_item.product_id
      ${activeOfferJoin}
-     WHERE w.user_id = ? AND p.active = 1
-     ORDER BY w.created_at DESC`,
+     WHERE u.id = ? AND p.active = 1
+     ORDER BY wishlist_item.wishlist_position DESC`,
     [userId],
   )
   res.json({ items })
@@ -641,45 +913,34 @@ router.post('/wishlist', requireAuth, asyncRoute(async (req, res) => {
   const { productId, action } = wishlistSchema.parse(req.body)
   const userId = req.user?.id
   if (!userId) throw new HttpError(401, 'Debes iniciar sesión para continuar.')
-  const [products] = await pool.execute<RowDataPacket[]>(
-    'SELECT id FROM products WHERE id = ? AND active = 1 LIMIT 1',
-    [productId],
-  )
-  if (!products.length) throw new HttpError(404, 'No encontramos ese producto disponible.')
-
   const connection = await pool.getConnection()
   try {
     await connection.beginTransaction()
-    const [users] = await connection.execute<RowDataPacket[]>(
-      'SELECT id FROM users WHERE id = ? FOR UPDATE',
+    const [users] = await connection.execute<(RowDataPacket & { wishlistProductIds: unknown })[]>(
+      'SELECT wishlist_product_ids AS wishlistProductIds FROM users WHERE id = ? FOR UPDATE',
       [userId],
     )
-    if (!users.length) throw new HttpError(401, 'La cuenta ya no está disponible.')
+    const account = users[0]
+    if (!account) throw new HttpError(401, 'La cuenta ya no está disponible.')
+    const [products] = await connection.execute<RowDataPacket[]>(
+      'SELECT id FROM products WHERE id = ? AND active = 1 FOR SHARE',
+      [productId],
+    )
+    if (!products.length) throw new HttpError(404, 'No encontramos ese producto disponible.')
 
+    const productIds = parseWishlistProductIds(account.wishlistProductIds)
     let saved = true
     if (action === 'add') {
-      await connection.execute(
-        'INSERT IGNORE INTO user_wishlist (user_id, product_id) VALUES (?, ?)',
-        [userId, productId],
-      )
+      if (!productIds.includes(productId)) productIds.push(productId)
     } else {
-      const [existingItems] = await connection.execute<RowDataPacket[]>(
-        'SELECT id FROM user_wishlist WHERE user_id = ? AND product_id = ? LIMIT 1',
-        [userId, productId],
-      )
-      saved = existingItems.length === 0
-      if (saved) {
-        await connection.execute(
-          'INSERT INTO user_wishlist (user_id, product_id) VALUES (?, ?)',
-          [userId, productId],
-        )
-      } else {
-        await connection.execute(
-          'DELETE FROM user_wishlist WHERE user_id = ? AND product_id = ?',
-          [userId, productId],
-        )
-      }
+      saved = !productIds.includes(productId)
+      if (saved) productIds.push(productId)
+      else productIds.splice(productIds.indexOf(productId), 1)
     }
+    await connection.execute(
+      'UPDATE users SET wishlist_product_ids = CAST(? AS JSON) WHERE id = ?',
+      [JSON.stringify(productIds), userId],
+    )
 
     await connection.commit()
     res.json({ productId, saved })
@@ -704,13 +965,15 @@ router.delete('/wishlist/:userId/:productId', requireAuth, asyncRoute(async (req
   const connection = await pool.getConnection()
   try {
     await connection.beginTransaction()
-    await connection.execute<RowDataPacket[]>(
-      'SELECT id FROM users WHERE id = ? FOR UPDATE',
+    const [users] = await connection.execute<(RowDataPacket & { wishlistProductIds: unknown })[]>(
+      'SELECT wishlist_product_ids AS wishlistProductIds FROM users WHERE id = ? FOR UPDATE',
       [userId],
     )
+    if (!users[0]) throw new HttpError(401, 'La cuenta ya no está disponible.')
+    const wishlist = parseWishlistProductIds(users[0].wishlistProductIds)
     await connection.execute(
-      'DELETE FROM user_wishlist WHERE user_id = ? AND product_id = ?',
-      [userId, productId],
+      'UPDATE users SET wishlist_product_ids = CAST(? AS JSON) WHERE id = ?',
+      [JSON.stringify(wishlist.filter((id) => id !== productId)), userId],
     )
     await connection.commit()
     res.status(204).end()
@@ -787,7 +1050,7 @@ router.get('/admin/clients', requireAuth, requireAdmin, asyncRoute(async (_req, 
     `SELECT u.id, u.name, u.email, COALESCE(u.phone, '') AS phone, u.active,
       COUNT(o.id) AS orders, COALESCE(SUM(o.total), 0) AS totalSpent,
       MAX(o.created_at) AS lastOrder
-     FROM users u LEFT JOIN orders o ON o.user_id = u.id
+     FROM users u LEFT JOIN orders o ON o.user_id = u.id AND o.status <> 'cart'
      WHERE u.role = 'client'
      GROUP BY u.id, u.name, u.email, u.phone, u.active
      ORDER BY u.created_at DESC LIMIT 500`,
@@ -806,15 +1069,14 @@ router.get('/admin/customers/:userId/orders', requireAuth, requireAdmin, asyncRo
     `SELECT u.id AS userId, o.id, o.status, o.total, o.created_at AS createdAt,
       JSON_ARRAYAGG(JSON_OBJECT(
         'productId', oi.product_id,
-        'name', COALESCE(p.name, oi.product_name),
+        'name', oi.product_name,
         'quantity', oi.quantity,
         'unitPrice', oi.unit_price
       )) AS items
      FROM users u
      JOIN orders o ON o.user_id = u.id
      JOIN order_items oi ON oi.order_id = o.id
-     LEFT JOIN products p ON p.id = oi.product_id
-     WHERE u.id = ?
+     WHERE u.id = ? AND o.status <> 'cart'
      GROUP BY u.id, o.id, o.status, o.total, o.created_at
      ORDER BY o.created_at DESC`,
     [userId],
@@ -825,6 +1087,7 @@ router.get('/admin/customers/:userId/orders', requireAuth, requireAdmin, asyncRo
       userId: Number(order.userId),
       id: Number(order.id),
       total: Number(order.total),
+      status: toOrderStatus(String(order.status)),
       createdAt: new Date(order.createdAt as string | Date).toISOString(),
       items: typeof order.items === 'string' ? JSON.parse(order.items) : order.items,
     })),
@@ -844,8 +1107,13 @@ router.get('/admin/dashboard', requireAuth, requireAdmin, asyncRoute(async (req,
       totalClients: number | null;
     })[]>(`
       SELECT
-        COALESCE((SELECT SUM(total) FROM orders WHERE status != 'cancelled'), 0) AS totalRevenue,
-        COALESCE((SELECT COUNT(*) FROM orders WHERE status = 'pending'), 0) AS pendingOrders,
+        COALESCE((SELECT SUM(total) FROM orders WHERE status NOT IN ('cancelled', 'cart')), 0) AS totalRevenue,
+        COALESCE((
+          SELECT COUNT(*)
+          FROM orders o
+          JOIN invoices i ON i.order_id = o.id
+          WHERE i.payment_status = 'pending' AND o.status NOT IN ('cancelled', 'cart')
+        ), 0) AS pendingOrders,
         COALESCE((SELECT COUNT(*) FROM products WHERE active = 1 AND stock <= 5), 0) AS criticalProducts,
         COALESCE((SELECT COUNT(*) FROM users WHERE role = 'client' AND active = 1), 0) AS totalClients
     `)
@@ -858,7 +1126,7 @@ router.get('/admin/dashboard', requireAuth, requireAdmin, asyncRoute(async (req,
         MAX(o.created_at) AS lastOrderAt,
         COUNT(o.id) AS orders
       FROM users u
-      LEFT JOIN orders o ON o.user_id = u.id
+      LEFT JOIN orders o ON o.user_id = u.id AND o.status <> 'cart'
       WHERE u.role = 'client' AND u.active = 1
       GROUP BY u.id, u.name, u.email
       ORDER BY MAX(o.created_at) DESC, u.created_at DESC
@@ -939,8 +1207,8 @@ router.get('/admin/offers', requireAuth, requireAdmin, asyncRoute(async (_req, r
     `SELECT id, title, discount, code,
       DATE_FORMAT(valid_from, '%Y-%m-%d') AS validFrom,
       DATE_FORMAT(valid_until, '%Y-%m-%d') AS validUntil, active,
-      COALESCE((SELECT JSON_ARRAYAGG(op.product_id) FROM offer_products op WHERE op.offer_id = offers.id), JSON_ARRAY()) AS productIds
-     FROM offers ORDER BY created_at DESC LIMIT 200`,
+      COALESCE((SELECT JSON_ARRAYAGG(p.id) FROM products p WHERE p.offer_id = offers.id), JSON_ARRAY()) AS productIds
+     FROM offers ORDER BY id DESC LIMIT 200`,
   )
   res.json({ items: offers })
 }))
@@ -959,13 +1227,30 @@ const offerSchema = z.object({
   }
 })
 
-async function validateOfferProducts(productIds: number[], connection: Awaited<ReturnType<typeof pool.getConnection>>): Promise<void> {
+async function validateOfferProducts(
+  productIds: number[],
+  connection: Awaited<ReturnType<typeof pool.getConnection>>,
+  currentOfferId?: number,
+): Promise<void> {
   const placeholders = productIds.map(() => '?').join(', ')
   const [products] = await connection.execute<(RowDataPacket & { id: number })[]>(
-    `SELECT id FROM products WHERE id IN (${placeholders})`,
+    `SELECT id FROM products WHERE id IN (${placeholders}) ORDER BY id FOR UPDATE`,
     productIds,
   )
   if (products.length !== productIds.length) throw new HttpError(400, 'Uno o más productos de la oferta no existen.')
+  const offerCondition = currentOfferId === undefined ? '' : 'AND p.offer_id <> ?'
+  const [conflicts] = await connection.execute<(RowDataPacket & { id: number })[]>(
+    `SELECT p.id FROM products p
+     JOIN offers o ON o.id = p.offer_id
+     WHERE p.id IN (${placeholders}) ${offerCondition}
+       AND o.active = 1 AND o.valid_from <= CURRENT_DATE()
+       AND (o.valid_until IS NULL OR o.valid_until >= CURRENT_DATE())
+     LIMIT 1`,
+    currentOfferId === undefined ? productIds : [...productIds, currentOfferId],
+  )
+  if (conflicts.length) {
+    throw new HttpError(409, 'Este producto ya tiene una oferta activa. Desactívala o elimínala antes de asignar o activar una nueva.')
+  }
 }
 
 router.post('/admin/offers', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
@@ -978,9 +1263,10 @@ router.post('/admin/offers', requireAuth, requireAdmin, asyncRoute(async (req, r
       'INSERT INTO offers (title, discount, code, valid_from, valid_until) VALUES (?, ?, ?, ?, ?)',
       [offer.title, offer.discount, offer.code, offer.validFrom, offer.validUntil || null],
     )
-    for (const productId of offer.productIds) {
-      await connection.execute('INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)', [result.insertId, productId])
-    }
+    await connection.execute(
+      `UPDATE products SET offer_id = ? WHERE id IN (${offer.productIds.map(() => '?').join(', ')})`,
+      [result.insertId, ...offer.productIds],
+    )
     await connection.commit()
     res.status(201).json({ id: result.insertId, ...offer, validUntil: offer.validUntil || '', active: true })
   } catch (error) {
@@ -997,21 +1283,25 @@ router.patch('/admin/offers/:id', requireAuth, requireAdmin, asyncRoute(async (r
   const connection = await pool.getConnection()
   try {
     await connection.beginTransaction()
-    await validateOfferProducts(offer.productIds, connection)
     const [existingOffers] = await connection.execute<(RowDataPacket & { active: number })[]>(
       'SELECT active FROM offers WHERE id = ? FOR UPDATE',
       [id],
     )
     const existingOffer = existingOffers[0]
     if (!existingOffer) throw new HttpError(404, 'No encontramos esa oferta.')
+    await validateOfferProducts(offer.productIds, connection, id)
     await connection.execute<ResultSetHeader>(
       'UPDATE offers SET title = ?, discount = ?, code = ?, valid_from = ?, valid_until = ? WHERE id = ?',
       [offer.title, offer.discount, offer.code, offer.validFrom, offer.validUntil || null, id],
     )
-    await connection.execute('DELETE FROM offer_products WHERE offer_id = ?', [id])
-    for (const productId of offer.productIds) {
-      await connection.execute('INSERT INTO offer_products (offer_id, product_id) VALUES (?, ?)', [id, productId])
-    }
+    await connection.execute(
+      `UPDATE products SET offer_id = NULL WHERE offer_id = ? AND id NOT IN (${offer.productIds.map(() => '?').join(', ')})`,
+      [id, ...offer.productIds],
+    )
+    await connection.execute(
+      `UPDATE products SET offer_id = ? WHERE id IN (${offer.productIds.map(() => '?').join(', ')})`,
+      [id, ...offer.productIds],
+    )
     await connection.commit()
     res.json({ id, ...offer, validUntil: offer.validUntil || '', active: Boolean(existingOffer.active) })
   } catch (error) {
@@ -1025,16 +1315,50 @@ router.patch('/admin/offers/:id', requireAuth, requireAdmin, asyncRoute(async (r
 router.patch('/admin/offers/:id/active', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id)
   const { active } = z.object({ active: z.boolean() }).parse(req.body)
-  const [result] = await pool.execute<ResultSetHeader>('UPDATE offers SET active = ? WHERE id = ?', [active, id])
-  if (!result.affectedRows) throw new HttpError(404, 'No encontramos esa oferta.')
-  res.json({ id, active })
+  const connection = await pool.getConnection()
+  try {
+    await connection.beginTransaction()
+    const [offers] = await connection.execute<RowDataPacket[]>(
+      'SELECT id FROM offers WHERE id = ? FOR UPDATE',
+      [id],
+    )
+    if (!offers.length) throw new HttpError(404, 'No encontramos esa oferta.')
+    if (!active) {
+      await connection.execute('SELECT id FROM products WHERE offer_id = ? ORDER BY id FOR UPDATE', [id])
+      await connection.execute('UPDATE products SET offer_id = NULL WHERE offer_id = ?', [id])
+    }
+    await connection.execute('UPDATE offers SET active = ? WHERE id = ?', [active, id])
+    await connection.commit()
+    res.json({ id, active })
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
 }))
 
 router.delete('/admin/offers/:id', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id)
-  const [result] = await pool.execute<ResultSetHeader>('UPDATE offers SET active = 0 WHERE id = ?', [id])
-  if (!result.affectedRows) throw new HttpError(404, 'No encontramos esa oferta.')
-  res.status(204).end()
+  const connection = await pool.getConnection()
+  try {
+    await connection.beginTransaction()
+    const [offers] = await connection.execute<RowDataPacket[]>(
+      'SELECT id FROM offers WHERE id = ? FOR UPDATE',
+      [id],
+    )
+    if (!offers.length) throw new HttpError(404, 'No encontramos esa oferta.')
+    await connection.execute('SELECT id FROM products WHERE offer_id = ? ORDER BY id FOR UPDATE', [id])
+    await connection.execute('UPDATE products SET offer_id = NULL WHERE offer_id = ?', [id])
+    await connection.execute('UPDATE offers SET active = 0 WHERE id = ?', [id])
+    await connection.commit()
+    res.status(204).end()
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
 }))
 
 router.get('/products', asyncRoute(async (req, res) => {
@@ -1071,12 +1395,10 @@ router.get('/products', asyncRoute(async (req, res) => {
   const offset = (querySchema.page - 1) * querySchema.limit
   const [rows] = await pool.execute<RowDataPacket[]>(
     `SELECT p.id, p.name, p.category, p.price AS originalPrice,
-      ${effectivePrice} AS price, active_offer.offer_id AS offerId,
-      active_offer.offer_title AS offerTitle, active_offer.discount AS offerDiscount,
+      ${effectivePrice} AS price, active_offer.id AS offerId,
+      active_offer.title AS offerTitle, active_offer.discount AS offerDiscount,
       p.stock, p.description, p.image_url AS img, p.gallery, p.specs, p.badge,
       p.sold_count AS soldCount,
-      COALESCE((SELECT ROUND(AVG(r.rating), 1) FROM reviews r WHERE r.product_id = p.id AND r.approved = 1), 0) AS rating,
-      (SELECT COUNT(*) FROM reviews r WHERE r.product_id = p.id AND r.approved = 1) AS reviews,
       p.created_at AS createdAt
      FROM products p ${activeOfferJoin}
      WHERE ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
@@ -1094,11 +1416,9 @@ router.get('/products/:id', asyncRoute(async (req, res) => {
   const [rows] = await pool.execute<RowDataPacket[]>(
     `SELECT p.id, p.name, p.category, p.price AS originalPrice,
       COALESCE(ROUND(p.price * (100 - COALESCE(active_offer.discount, 0)) / 100), p.price) AS price,
-      active_offer.offer_id AS offerId, active_offer.offer_title AS offerTitle,
+      active_offer.id AS offerId, active_offer.title AS offerTitle,
       active_offer.discount AS offerDiscount, p.stock, p.description, p.image_url AS img,
       p.gallery, p.specs, p.badge, p.sold_count AS soldCount,
-      COALESCE((SELECT ROUND(AVG(r.rating), 1) FROM reviews r WHERE r.product_id = p.id AND r.approved = 1), 0) AS rating,
-      (SELECT COUNT(*) FROM reviews r WHERE r.product_id = p.id AND r.approved = 1) AS reviews,
       p.created_at AS createdAt
      FROM products p ${activeOfferJoin} WHERE p.id = ? AND p.active = 1 LIMIT 1`,
     [id],
@@ -1143,7 +1463,13 @@ router.delete('/products/:id', requireAuth, requireAdmin, asyncRoute(async (req,
 
 router.get('/admin/products', requireAuth, requireAdmin, asyncRoute(async (_req, res) => {
   const [products] = await pool.execute<RowDataPacket[]>(
-    'SELECT p.id, p.name, p.category, p.price, p.stock, p.description, p.image_url AS img, p.gallery, p.specs, p.badge, p.active, p.sold_count AS soldCount, COALESCE((SELECT ROUND(AVG(r.rating), 1) FROM reviews r WHERE r.product_id = p.id AND r.approved = 1), 0) AS rating, (SELECT COUNT(*) FROM reviews r WHERE r.product_id = p.id AND r.approved = 1) AS reviews FROM products p ORDER BY p.created_at DESC LIMIT 100',
+    `SELECT p.id, p.name, p.category, p.price, p.stock, p.description, p.image_url AS img,
+      p.gallery, p.specs, p.badge, p.active, p.sold_count AS soldCount,
+      p.offer_id AS offerId, o.title AS offerTitle,
+      (o.active = 1 AND o.valid_from <= CURRENT_DATE()
+        AND (o.valid_until IS NULL OR o.valid_until >= CURRENT_DATE())) AS offerIsCurrent
+     FROM products p LEFT JOIN offers o ON o.id = p.offer_id
+     ORDER BY p.created_at DESC LIMIT 100`,
   )
   res.json({ items: products })
 }))
@@ -1153,60 +1479,142 @@ router.post('/orders', requireAuth, asyncRoute(async (req, res) => {
   const connection = await pool.getConnection()
   try {
     await connection.beginTransaction()
+    const [users] = await connection.execute<(RowDataPacket & { name: string; email: string })[]>(
+      'SELECT name, email FROM users WHERE id = ? FOR UPDATE',
+      [req.user!.id],
+    )
+    const account = users[0]
+    if (!account) throw new HttpError(401, 'La cuenta ya no está disponible.')
+    const [carts] = await connection.execute<(RowDataPacket & { id: number })[]>(
+      "SELECT id FROM orders WHERE user_id = ? AND status = 'cart' FOR UPDATE",
+      [req.user!.id],
+    )
+    const cartOrderId = carts[0]?.id
     const quantities = new Map<number, number>()
     for (const item of input.items) {
       quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.quantity)
     }
     const normalizedItems = [...quantities].map(([productId, quantity]) => ({ productId, quantity })).sort((a, b) => a.productId - b.productId)
     if (normalizedItems.some((item) => item.quantity > 20)) throw new HttpError(400, 'La cantidad máxima por producto es 20.')
-    const orderItems: { productId: number; name: string; unitPrice: number; quantity: number }[] = []
-    let subtotal = 0
+    let orderId = cartOrderId
+    if (!orderId) {
+      const [orderResult] = await connection.execute<ResultSetHeader>(
+        `INSERT INTO orders (
+          user_id, status, total, shipping_name, shipping_phone, shipping_department,
+          shipping_city, shipping_address, shipping_notes
+        ) VALUES (?, 'cart', 0, '', '', '', '', '', NULL)`,
+        [req.user!.id],
+      )
+      orderId = orderResult.insertId
+    }
+    const productIds = normalizedItems.map((item) => item.productId)
+    const [products] = await connection.execute<(RowDataPacket & {
+      id: number
+      name: string
+      price: number | string
+      stock: number
+      discount: number | null
+    })[]>(
+      `SELECT p.id, p.name, p.price, p.stock, active_offer.discount
+       FROM products p
+       LEFT JOIN offers active_offer ON active_offer.id = p.offer_id
+         AND active_offer.active = 1 AND active_offer.valid_from <= CURRENT_DATE()
+         AND (active_offer.valid_until IS NULL OR active_offer.valid_until >= CURRENT_DATE())
+       WHERE p.active = 1 AND p.id IN (${productIds.map(() => '?').join(', ')})
+       ORDER BY p.id FOR UPDATE`,
+      productIds,
+    )
+    if (products.length !== normalizedItems.length) {
+      throw new HttpError(400, 'Uno o más productos ya no están disponibles.')
+    }
+    const productsById = new Map(products.map((product) => [product.id, product]))
     for (const item of normalizedItems) {
-      const [rows] = await connection.execute<(RowDataPacket & { id: number; name: string; price: number; stock: number })[]>(
-        'SELECT id, name, price, stock FROM products WHERE id = ? AND active = 1 FOR UPDATE',
-        [item.productId],
-      )
-      const product = rows[0]
+      const product = productsById.get(item.productId)
       if (!product) throw new HttpError(400, `El producto ${item.productId} ya no está disponible.`)
-      if (product.stock < item.quantity) throw new HttpError(409, `Inventario insuficiente para ${product.name}.`)
-      const [offers] = await connection.execute<(RowDataPacket & { discount: number })[]>(
-        `SELECT o.discount FROM offer_products op
-         JOIN offers o ON o.id = op.offer_id
-         WHERE op.product_id = ? AND o.active = 1 AND o.valid_from <= CURRENT_DATE()
-           AND (o.valid_until IS NULL OR o.valid_until >= CURRENT_DATE())
-         ORDER BY o.discount DESC, o.id LIMIT 1 FOR SHARE`,
-        [product.id],
-      )
-      const discount = Number(offers[0]?.discount ?? 0)
-      const unitPrice = Math.round(Number(product.price) * (100 - discount) / 100)
-      orderItems.push({ productId: product.id, name: product.name, unitPrice, quantity: item.quantity })
-      subtotal += unitPrice * item.quantity
+      if (Number(product.stock) < item.quantity) throw new HttpError(409, `Inventario insuficiente para ${product.name}.`)
     }
-    const taxRate = 19
-    const taxAmount = Math.round(subtotal * taxRate / 100)
-    const total = subtotal + taxAmount
-    const [orderResult] = await connection.execute<ResultSetHeader>(
-      "INSERT INTO orders (user_id, status, total, shipping_name, shipping_phone, shipping_department, shipping_city, shipping_address, shipping_notes) VALUES (?, 'processing', ?, ?, ?, ?, ?, ?, ?)",
-      [req.user!.id, total, input.shipping.name, input.shipping.phone, input.shipping.department, input.shipping.city, input.shipping.address, input.shipping.notes ?? null],
-    )
-    const invoiceNumber = `BS-${new Date().getFullYear()}-${String(orderResult.insertId).padStart(8, '0')}`
-    for (const item of orderItems) {
-      await connection.execute(
-        'INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity) VALUES (?, ?, ?, ?, ?)',
-        [orderResult.insertId, item.productId, item.name, item.unitPrice, item.quantity],
-      )
-      await connection.execute('UPDATE products SET stock = stock - ?, sold_count = sold_count + ? WHERE id = ?', [item.quantity, item.quantity, item.productId])
-    }
+    const itemIds = normalizedItems.map((item) => item.productId)
     await connection.execute(
-      'INSERT INTO invoices (order_id, invoice_number, subtotal, tax_rate, tax_amount, total, payment_method, payment_point, payment_status, billing_name, billing_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [orderResult.insertId, invoiceNumber, subtotal, taxRate, taxAmount, total, input.paymentMethod, input.paymentPoint, 'pending', req.user!.name, req.user!.email],
+      `DELETE FROM order_items WHERE order_id = ? AND product_id NOT IN (${itemIds.map(() => '?').join(', ')})`,
+      [orderId, ...itemIds],
     )
-    await connection.execute('DELETE FROM cart_items WHERE user_id = ?', [req.user!.id])
+    for (const item of normalizedItems) {
+      const product = productsById.get(item.productId)
+      if (!product) throw new HttpError(400, `El producto ${item.productId} ya no está disponible.`)
+      const unitPrice = calculateDiscountedUnitPrice(product.price, Number(product.discount ?? 0))
+      await connection.execute(
+        `INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           product_name = VALUES(product_name),
+           unit_price = VALUES(unit_price),
+           quantity = VALUES(quantity)`,
+        [orderId, item.productId, product.name, unitPrice, item.quantity],
+      )
+    }
+    const [cartItems] = await connection.execute<(RowDataPacket & {
+      productId: number
+      name: string
+      unitPrice: number | string
+      quantity: number
+    })[]>(
+      `SELECT oi.product_id AS productId, oi.product_name AS name, oi.unit_price AS unitPrice, oi.quantity
+       FROM order_items oi
+       WHERE oi.order_id = ? ORDER BY oi.product_id FOR UPDATE`,
+      [orderId],
+    )
+    if (cartItems.length !== normalizedItems.length) {
+      throw new HttpError(409, 'No fue posible validar todas las líneas del pedido.')
+    }
+    const subtotalBigInt = cartItems.reduce(
+      (total, item) => total + BigInt(item.unitPrice) * BigInt(item.quantity),
+      0n,
+    )
+    const taxRate = 19
+    const taxAmountBigInt = calculateTax(subtotalBigInt, taxRate)
+    const totalBigInt = subtotalBigInt + taxAmountBigInt
+    const subtotal = toSafeAmount(subtotalBigInt)
+    const taxAmount = toSafeAmount(taxAmountBigInt)
+    const total = toSafeAmount(totalBigInt)
+    for (const item of normalizedItems) {
+      const [result] = await connection.execute<ResultSetHeader>(
+        `UPDATE products SET stock = stock - ?, sold_count = sold_count + ?
+         WHERE id = ? AND stock >= ?`,
+        [item.quantity, item.quantity, item.productId, item.quantity],
+      )
+      if (result.affectedRows !== 1) throw new HttpError(409, 'El inventario cambió durante el checkout. Inténtalo nuevamente.')
+    }
+    const [orderUpdate] = await connection.execute<ResultSetHeader>(
+      `UPDATE orders SET status = 'paid', total = ?, shipping_name = ?, shipping_phone = ?,
+        shipping_department = ?, shipping_city = ?, shipping_address = ?, shipping_notes = ?
+       WHERE id = ? AND status = 'cart'`,
+      [
+        total, input.shipping.name, input.shipping.phone, input.shipping.department,
+        input.shipping.city, input.shipping.address, input.shipping.notes ?? null, orderId,
+      ],
+    )
+    if (orderUpdate.affectedRows !== 1) throw new HttpError(409, 'El carrito ya no está disponible para finalizar la compra.')
+    const invoiceNumber = `BS-${new Date().getFullYear()}-${String(orderId).padStart(8, '0')}`
+    await connection.execute(
+      `INSERT INTO invoices (
+        order_id, invoice_number, subtotal, tax_rate, tax_amount, total,
+        payment_method, payment_point, payment_status, billing_name, billing_email
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      [
+        orderId, invoiceNumber, subtotal, taxRate, taxAmount, total,
+        input.paymentMethod, input.paymentPoint, account.name, account.email,
+      ],
+    )
     await connection.commit()
     res.status(201).json({
-      id: orderResult.insertId,
+      id: orderId,
       status: 'processing',
-      items: orderItems,
+      items: cartItems.map((item) => ({
+        productId: item.productId,
+        name: item.name,
+        unitPrice: toSafeAmount(BigInt(item.unitPrice)),
+        quantity: item.quantity,
+      })),
       invoice: {
         number: invoiceNumber,
         subtotal,
@@ -1216,8 +1624,8 @@ router.post('/orders', requireAuth, asyncRoute(async (req, res) => {
         paymentMethod: 'cash',
         paymentPoint: input.paymentPoint,
         paymentStatus: 'pending',
-        billingName: req.user!.name,
-        billingEmail: req.user!.email,
+        billingName: account.name,
+        billingEmail: account.email,
         issuedAt: new Date().toISOString(),
       },
     })
@@ -1230,73 +1638,182 @@ router.post('/orders', requireAuth, asyncRoute(async (req, res) => {
 }))
 
 router.get('/orders/mine', requireAuth, asyncRoute(async (req, res) => {
-  const [orders] = await pool.execute<RowDataPacket[]>(
+  const [orders] = await pool.execute<(RowDataPacket & {
+    id: number
+    status: string
+    total: number | string
+    createdAt: string
+    invoiceNumber: string | null
+    subtotal: number | string | null
+    taxRate: number | string | null
+    taxAmount: number | string | null
+    paymentMethod: string | null
+    paymentPoint: string | null
+    paymentStatus: string | null
+    issuedAt: string | null
+  })[]>(
     `SELECT o.id, o.status, o.total, o.created_at AS createdAt,
       i.invoice_number AS invoiceNumber, i.subtotal, i.tax_rate AS taxRate,
       i.tax_amount AS taxAmount, i.payment_method AS paymentMethod,
       i.payment_point AS paymentPoint, i.payment_status AS paymentStatus,
-      i.issued_at AS issuedAt,
-      COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT(
-        'productId', oi.product_id, 'name', oi.product_name,
-        'unitPrice', oi.unit_price, 'quantity', oi.quantity
-      )) FROM order_items oi WHERE oi.order_id = o.id), JSON_ARRAY()) AS items
+      i.issued_at AS issuedAt
      FROM orders o LEFT JOIN invoices i ON i.order_id = o.id
-     WHERE o.user_id = ? ORDER BY o.created_at DESC`,
+     WHERE o.user_id = ? AND o.status <> 'cart' ORDER BY o.created_at DESC`,
     [req.user!.id],
   )
-  res.json(orders)
+  if (!orders.length) {
+    res.json([])
+    return
+  }
+  const [items] = await pool.execute<(RowDataPacket & {
+    orderId: number
+    productId: number
+    name: string
+    unitPrice: number | string
+    quantity: number
+  })[]>(
+    `SELECT oi.order_id AS orderId, oi.product_id AS productId, oi.product_name AS name,
+      oi.unit_price AS unitPrice, oi.quantity
+     FROM order_items oi
+     WHERE oi.order_id IN (${orders.map(() => '?').join(', ')})
+     ORDER BY oi.id`,
+    orders.map((order) => order.id),
+  )
+  const itemsByOrder = new Map<number, typeof items>()
+  for (const item of items) {
+    const orderItems = itemsByOrder.get(item.orderId) ?? []
+    orderItems.push(item)
+    itemsByOrder.set(item.orderId, orderItems)
+  }
+  res.json(orders.map((order) => ({
+    id: order.id,
+    status: toOrderStatus(order.status),
+    total: toSafeAmount(BigInt(order.total)),
+    createdAt: order.createdAt,
+    invoiceNumber: order.invoiceNumber,
+    subtotal: order.subtotal === null ? null : toSafeAmount(BigInt(order.subtotal)),
+    taxRate: order.taxRate === null ? null : Number(order.taxRate),
+    taxAmount: order.taxAmount === null ? null : toSafeAmount(BigInt(order.taxAmount)),
+    paymentMethod: order.paymentMethod,
+    paymentPoint: order.paymentPoint,
+    paymentStatus: order.paymentStatus,
+    issuedAt: order.issuedAt,
+    items: (itemsByOrder.get(order.id) ?? []).map((item) => ({
+      productId: item.productId,
+      name: item.name,
+      unitPrice: toSafeAmount(BigInt(item.unitPrice)),
+      quantity: item.quantity,
+    })),
+  })))
 }))
 
 router.get('/orders/:id', requireAuth, asyncRoute(async (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id)
-  const [orders] = await pool.execute<(RowDataPacket & { userId: number })[]>(
-    'SELECT id, user_id AS userId, status, total, shipping_name AS shippingName, shipping_phone AS shippingPhone, shipping_department AS department, shipping_city AS city, shipping_address AS address, shipping_notes AS notes, created_at AS createdAt FROM orders WHERE id = ? LIMIT 1',
+  const [orders] = await pool.execute<(RowDataPacket & {
+    userId: number
+    status: string
+    total: number | string
+    shippingName: string
+    shippingPhone: string
+    department: string
+    city: string
+    address: string
+    notes: string | null
+    createdAt: string
+  })[]>(
+    `SELECT id, user_id AS userId, status, total,
+      shipping_name AS shippingName, shipping_phone AS shippingPhone,
+      shipping_department AS department, shipping_city AS city,
+      shipping_address AS address, shipping_notes AS notes, created_at AS createdAt
+     FROM orders WHERE id = ? AND status <> 'cart' LIMIT 1`,
     [id],
   )
   const order = orders[0]
   if (!order) throw new HttpError(404, 'No encontramos ese pedido.')
   if (order.userId !== req.user!.id && req.user!.role !== 'admin') throw new HttpError(403, 'No tienes acceso a este pedido.')
-  const [items] = await pool.execute<RowDataPacket[]>(
-    'SELECT product_id AS productId, product_name AS name, unit_price AS unitPrice, quantity FROM order_items WHERE order_id = ?',
+  const [items] = await pool.execute<(RowDataPacket & { unitPrice: number | string })[]>(
+    `SELECT product_id AS productId, product_name AS name, unit_price AS unitPrice, quantity
+     FROM order_items WHERE order_id = ? ORDER BY id`,
     [id],
   )
   const [invoices] = await pool.execute<RowDataPacket[]>(
-    'SELECT invoice_number AS number, subtotal, tax_rate AS taxRate, tax_amount AS taxAmount, total, payment_method AS paymentMethod, payment_point AS paymentPoint, payment_status AS paymentStatus, billing_name AS billingName, billing_email AS billingEmail, issued_at AS issuedAt FROM invoices WHERE order_id = ? LIMIT 1',
+    `SELECT invoice_number AS number, subtotal, tax_rate AS taxRate,
+      tax_amount AS taxAmount, total, payment_method AS paymentMethod,
+      payment_point AS paymentPoint, payment_status AS paymentStatus,
+      billing_name AS billingName, billing_email AS billingEmail, issued_at AS issuedAt
+     FROM invoices WHERE order_id = ? LIMIT 1`,
     [id],
   )
-  res.json({ ...order, items, invoice: invoices[0] ?? null })
+  const invoice = invoices[0]
+  res.json({
+    id: order.id,
+    userId: order.userId,
+    status: toOrderStatus(order.status),
+    total: toSafeAmount(BigInt(order.total)),
+    shippingName: order.shippingName,
+    shippingPhone: order.shippingPhone,
+    department: order.department,
+    city: order.city,
+    address: order.address,
+    notes: order.notes,
+    createdAt: order.createdAt,
+    items: items.map((item) => ({ ...item, unitPrice: toSafeAmount(BigInt(item.unitPrice)) })),
+    invoice: invoice ? {
+      ...invoice,
+      subtotal: toSafeAmount(BigInt(invoice.subtotal)),
+      taxRate: Number(invoice.taxRate),
+      taxAmount: toSafeAmount(BigInt(invoice.taxAmount)),
+      total: toSafeAmount(BigInt(invoice.total)),
+    } : null,
+  })
 }))
 
 router.get('/orders', requireAuth, requireAdmin, asyncRoute(async (_req, res) => {
   const [orders] = await pool.execute<RowDataPacket[]>(
-    "SELECT o.id, o.status, o.total, o.shipping_city AS city, o.created_at AS createdAt, u.name AS customerName, u.email AS customerEmail, i.invoice_number AS invoiceNumber, i.payment_status AS paymentStatus, COALESCE((SELECT GROUP_CONCAT(CONCAT(oi.product_name, ' x', oi.quantity) ORDER BY oi.id SEPARATOR ', ') FROM order_items oi WHERE oi.order_id = o.id), 'Pedido') AS product FROM orders o JOIN users u ON u.id = o.user_id LEFT JOIN invoices i ON i.order_id = o.id ORDER BY o.created_at DESC LIMIT 200",
+    `SELECT o.id, o.status, o.total,
+      o.shipping_city AS city,
+      o.created_at AS createdAt, u.name AS customerName, u.email AS customerEmail,
+      i.invoice_number AS invoiceNumber, i.payment_status AS paymentStatus,
+      COALESCE((
+        SELECT GROUP_CONCAT(CONCAT(oi.product_name, ' x', oi.quantity) ORDER BY oi.id SEPARATOR ', ')
+        FROM order_items oi
+        WHERE oi.order_id = o.id
+      ), 'Pedido') AS product
+     FROM orders o JOIN users u ON u.id = o.user_id
+     LEFT JOIN invoices i ON i.order_id = o.id
+     WHERE o.status <> 'cart' ORDER BY o.created_at DESC LIMIT 200`,
   )
-  res.json(orders)
+  res.json(orders.map((order) => ({
+    ...order,
+    total: toSafeAmount(BigInt(order.total)),
+    status: toOrderStatus(String(order.status)),
+  })))
 }))
 
 router.patch('/orders/:id/status', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id)
   const { status } = z.object({ status: z.enum(['processing', 'shipped', 'delivered', 'cancelled']) }).parse(req.body)
+  const persistedStatus = status === 'processing' ? 'paid'
+    : status === 'cancelled' ? 'cancelled' : 'fulfilled'
   const connection = await pool.getConnection()
   try {
     await connection.beginTransaction()
     const [orders] = await connection.execute<(RowDataPacket & { status: string })[]>(
-      'SELECT status FROM orders WHERE id = ? FOR UPDATE',
+      "SELECT status FROM orders WHERE id = ? AND status <> 'cart' FOR UPDATE",
       [id],
     )
     const currentStatus = orders[0]?.status
     if (!currentStatus) throw new HttpError(404, 'No encontramos ese pedido.')
     const transitions: Record<string, string[]> = {
-      pending: ['processing', 'cancelled'],
-      processing: ['shipped', 'cancelled'],
-      shipped: ['delivered'],
-      delivered: [],
+      pending: ['paid', 'cancelled'],
+      paid: ['fulfilled', 'cancelled'],
+      fulfilled: [],
       cancelled: [],
     }
-    if (!transitions[currentStatus]?.includes(status)) throw new HttpError(409, 'Ese cambio de estado no está permitido.')
-    if (status === 'cancelled') {
+    if (!transitions[currentStatus]?.includes(persistedStatus)) throw new HttpError(409, 'Ese cambio de estado no está permitido.')
+    if (persistedStatus === 'cancelled') {
       const [items] = await connection.execute<(RowDataPacket & { productId: number; quantity: number })[]>(
-        'SELECT product_id AS productId, quantity FROM order_items WHERE order_id = ? AND product_id IS NOT NULL',
+        'SELECT product_id AS productId, quantity FROM order_items WHERE order_id = ?',
         [id],
       )
       for (const item of items) {
@@ -1306,7 +1823,7 @@ router.patch('/orders/:id/status', requireAuth, requireAdmin, asyncRoute(async (
         )
       }
     }
-    await connection.execute('UPDATE orders SET status = ? WHERE id = ?', [status, id])
+    await connection.execute('UPDATE orders SET status = ? WHERE id = ?', [persistedStatus, id])
     await connection.commit()
     res.json({ id, status })
   } catch (error) {
@@ -1317,88 +1834,50 @@ router.patch('/orders/:id/status', requireAuth, requireAdmin, asyncRoute(async (
   }
 }))
 
-router.get('/reviews', asyncRoute(async (req, res) => {
-  const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query)
-  const [reviews] = await pool.execute<RowDataPacket[]>(
-    `SELECT r.id, r.product_id AS productId, p.name AS productName,
-      r.rating, r.comment, r.created_at AS createdAt, u.name AS author,
-      EXISTS(
-        SELECT 1 FROM order_items oi JOIN orders o ON o.id = oi.order_id
-        WHERE oi.product_id = r.product_id AND o.user_id = r.user_id
-          AND o.status IN ('processing', 'shipped', 'delivered')
-      ) AS verifiedPurchase
-     FROM reviews r JOIN products p ON p.id = r.product_id
-     JOIN users u ON u.id = r.user_id
-     WHERE r.approved = 1
-     ORDER BY r.created_at DESC LIMIT ?`,
-    [limit],
-  )
-  res.json(reviews)
-}))
-
-router.get('/products/:id/reviews', asyncRoute(async (req, res) => {
-  const productId = z.coerce.number().int().positive().parse(req.params.id)
-  const [reviews] = await pool.execute<RowDataPacket[]>(
-    `SELECT r.id, r.rating, r.comment, r.created_at AS createdAt, u.name AS author,
-      EXISTS(
-        SELECT 1 FROM order_items oi JOIN orders o ON o.id = oi.order_id
-        WHERE oi.product_id = r.product_id AND o.user_id = r.user_id
-          AND o.status IN ('processing', 'shipped', 'delivered')
-      ) AS verifiedPurchase
-     FROM reviews r JOIN users u ON u.id = r.user_id
-     WHERE r.product_id = ? AND r.approved = 1 ORDER BY r.created_at DESC LIMIT 100`,
-    [productId],
-  )
-  res.json(reviews)
-}))
-
-router.post('/reviews', reviewLimiter, requireAuth, asyncRoute(async (req, res) => {
-  const review = reviewSchema.parse(req.body)
-  const [products] = await pool.execute<(RowDataPacket & { id: number })[]>(
-    'SELECT id FROM products WHERE id = ? AND active = 1 LIMIT 1',
-    [review.productId],
-  )
-  if (!products[0]) throw new HttpError(404, 'No encontramos ese producto disponible.')
-  const [verifiedRows] = await pool.execute<(RowDataPacket & { verifiedPurchase: number })[]>(
-    `SELECT EXISTS(
-      SELECT 1 FROM order_items oi JOIN orders o ON o.id = oi.order_id
-      WHERE oi.product_id = ? AND o.user_id = ? AND o.status IN ('processing', 'shipped', 'delivered')
-    ) AS verifiedPurchase`,
-    [review.productId, req.user!.id],
-  )
-  const [result] = await pool.execute<ResultSetHeader>(
-    'INSERT INTO reviews (product_id, user_id, rating, comment) VALUES (?, ?, ?, ?)',
-    [review.productId, req.user!.id, review.rating, review.comment],
-  )
-  res.status(201).json({
-    id: result.insertId,
-    ...review,
-    author: req.user!.name,
-    approved: false,
-    verifiedPurchase: Boolean(verifiedRows[0]?.verifiedPurchase),
-  })
-}))
-
-router.get('/admin/reviews', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
-  const { approved } = z.object({ approved: z.enum(['true', 'false']).default('false') }).parse(req.query)
-  const [reviews] = await pool.execute<RowDataPacket[]>(
-    'SELECT r.id, r.product_id AS productId, p.name AS productName, r.rating, r.comment, r.approved, r.created_at AS createdAt, u.name AS author FROM reviews r JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id WHERE r.approved = ? ORDER BY r.created_at DESC LIMIT 200',
-    [approved === 'true'],
-  )
-  res.json(reviews)
-}))
-
-router.patch('/admin/reviews/:id/approval', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
+router.post('/orders/:id/confirm-payment', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id)
-  const { approved } = z.object({ approved: z.boolean() }).parse(req.body)
-  const [result] = await pool.execute<ResultSetHeader>('UPDATE reviews SET approved = ? WHERE id = ?', [approved, id])
-  if (!result.affectedRows) throw new HttpError(404, 'No encontramos esa reseña.')
-  res.json({ id, approved })
+  const connection = await pool.getConnection()
+  try {
+    await connection.beginTransaction()
+    const [orders] = await connection.execute<(RowDataPacket & { status: string })[]>(
+      "SELECT status FROM orders WHERE id = ? AND status <> 'cart' FOR UPDATE",
+      [id],
+    )
+    const order = orders[0]
+    if (!order) throw new HttpError(404, 'No encontramos ese pedido.')
+    if (order.status === 'cancelled') throw new HttpError(409, 'No se puede confirmar el pago de un pedido cancelado.')
+
+    const [invoices] = await connection.execute<(RowDataPacket & { paymentStatus: string })[]>(
+      'SELECT payment_status AS paymentStatus FROM invoices WHERE order_id = ? FOR UPDATE',
+      [id],
+    )
+    const invoice = invoices[0]
+    if (!invoice) throw new HttpError(409, 'Este pedido no tiene una factura para confirmar.')
+    if (invoice.paymentStatus === 'pending') {
+      await connection.execute(
+        "UPDATE invoices SET payment_status = 'paid' WHERE order_id = ? AND payment_status = 'pending'",
+        [id],
+      )
+    } else if (invoice.paymentStatus !== 'paid') {
+      throw new HttpError(409, 'Solo se pueden confirmar pagos que estén pendientes.')
+    }
+
+    await connection.commit()
+    res.json({ id, paymentStatus: 'paid' })
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
 }))
 
 export function errorHandler(error: unknown, _req: Request, res: Response, _next: NextFunction): void {
   if (error instanceof z.ZodError) {
-    res.status(400).json({ error: 'Los datos enviados no son válidos.', details: error.issues.map(({ path, message }) => ({ field: path.join('.'), message })) })
+    res.status(400).json({
+      error: 'Los datos enviados no son válidos.',
+      details: error.issues.map(({ path, message }) => ({ field: path.join('.'), message })),
+    })
     return
   }
   if (error instanceof HttpError) {
@@ -1412,14 +1891,16 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
       return
     }
     if (['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE'].includes(code)) {
+      const sqlMessage = 'sqlMessage' in error ? String(error.sqlMessage) : 'Sin detalle de MySQL'
+      console.error('El esquema MySQL no coincide con el backend. Ejecuta SQL/01_schema.sql.', { code, sqlMessage })
       res.status(503).json({
-        error: 'Falta una tabla o columna requerida en MySQL. Recrea la base ejecutando SQL/schema.sql y SQL/seed.sql, y reinicia la API.',
+        error: 'El esquema MySQL está desactualizado. Ejecuta SQL/01_schema.sql para crear las tablas faltantes y actualizar token_version; después reinicia la API. Ejecuta SQL/02_seed.sql solo si también necesitas cargar el catálogo.',
       })
       return
     }
     if (code === 'ER_NO_DEFAULT_FOR_FIELD') {
       res.status(503).json({
-        error: 'El esquema de MySQL no coincide con el del proyecto. Recrea la base ejecutando SQL/schema.sql y SQL/seed.sql, y reinicia la API.',
+        error: 'El esquema de MySQL no coincide con el del proyecto. Crea la base con SQL/01_schema.sql y SQL/02_seed.sql, y reinicia la API.',
       })
       return
     }
@@ -1428,7 +1909,7 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
       return
     }
     if (code === 'ER_BAD_DB_ERROR') {
-      res.status(503).json({ error: 'La base de datos no existe. Ejecuta SQL/schema.sql y SQL/seed.sql, o revisa DB_NAME en Backend/.env.' })
+      res.status(503).json({ error: 'La base de datos no existe. Ejecuta SQL/01_schema.sql y SQL/02_seed.sql, o revisa DB_NAME en Backend/.env.' })
       return
     }
     if (code === 'ECONNREFUSED') {

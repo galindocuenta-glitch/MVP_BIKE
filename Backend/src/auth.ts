@@ -28,9 +28,35 @@ function jwtSecret(): string {
   return secret
 }
 
-export function createToken(user: AuthUser): string {
+const tokenClaimsSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string().min(1),
+  email: z.string().email(),
+  role: z.enum(['client', 'admin']),
+  sessionVersion: z.number().int().nonnegative().optional(),
+})
+
+function verifySession(token: string): { user: AuthUser; sessionVersion: number } {
+  const payload = jwt.verify(token, jwtSecret(), { algorithms: ['HS256'] })
+  const claims = tokenClaimsSchema.parse(payload)
+  return {
+    user: { id: claims.id, name: claims.name, email: claims.email, role: claims.role },
+    sessionVersion: claims.sessionVersion ?? 0,
+  }
+}
+
+export function createToken(user: AuthUser, sessionVersion = 0): string {
   const expiresIn = process.env.JWT_EXPIRES_IN ?? '1d'
-  return jwt.sign(user, jwtSecret(), { expiresIn: expiresIn as jwt.SignOptions['expiresIn'] })
+  return jwt.sign({ ...user, sessionVersion }, jwtSecret(), { expiresIn: expiresIn as jwt.SignOptions['expiresIn'] })
+}
+
+interface AccountRow extends RowDataPacket {
+  id: number
+  name: string
+  email: string
+  role: UserRole
+  active: number
+  token_version: number
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
@@ -40,27 +66,25 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     return
   }
 
+  let session: ReturnType<typeof verifySession>
   try {
-    const payload = jwt.verify(token, jwtSecret(), { algorithms: ['HS256'] })
-    const user = z.object({
-      id: z.number().int().positive(),
-      name: z.string().min(1),
-      email: z.string().email(),
-      role: z.enum(['client', 'admin']),
-    }).safeParse(payload)
-    if (!user.success) throw new Error('Invalid token claims')
-    req.user = user.data
+    session = verifySession(token)
   } catch {
     res.status(401).json({ error: 'La sesión no es válida o ha expirado.' })
     return
   }
-  void pool.execute<(RowDataPacket & { id: number; name: string; email: string; role: UserRole; active: number })[]>(
-    'SELECT id, name, email, role, active FROM users WHERE id = ? LIMIT 1',
-    [req.user.id],
+
+  void pool.execute<AccountRow[]>(
+    'SELECT id, name, email, role, active, token_version FROM users WHERE id = ? LIMIT 1',
+    [session.user.id],
   ).then(([rows]) => {
     const account = rows[0]
     if (!account?.active) {
       res.status(403).json({ error: 'La cuenta está deshabilitada o ya no existe.' })
+      return
+    }
+    if (account.token_version !== session.sessionVersion) {
+      res.status(401).json({ error: 'La sesión no es válida o ha expirado.' })
       return
     }
     req.user = {
@@ -83,29 +107,25 @@ export function optionalAuth(req: Request, res: Response, next: NextFunction): v
     return
   }
 
-  let userId: number
+  let session: ReturnType<typeof verifySession>
   try {
-    const payload = jwt.verify(token, jwtSecret(), { algorithms: ['HS256'] })
-    const user = z.object({
-      id: z.number().int().positive(),
-      name: z.string().min(1),
-      email: z.string().email(),
-      role: z.enum(['client', 'admin']),
-    }).safeParse(payload)
-    if (!user.success) throw new Error('Invalid token claims')
-    userId = user.data.id
+    session = verifySession(token)
   } catch {
     res.status(401).json({ error: 'La sesión no es válida o ha expirado.' })
     return
   }
 
-  void pool.execute<(RowDataPacket & { id: number; name: string; email: string; role: UserRole; active: number })[]>(
-    'SELECT id, name, email, role, active FROM users WHERE id = ? LIMIT 1',
-    [userId],
+  void pool.execute<AccountRow[]>(
+    'SELECT id, name, email, role, active, token_version FROM users WHERE id = ? LIMIT 1',
+    [session.user.id],
   ).then(([rows]) => {
     const account = rows[0]
     if (!account?.active) {
       res.status(403).json({ error: 'La cuenta está deshabilitada o ya no existe.' })
+      return
+    }
+    if (account.token_version !== session.sessionVersion) {
+      res.status(401).json({ error: 'La sesión no es válida o ha expirado.' })
       return
     }
     req.user = {

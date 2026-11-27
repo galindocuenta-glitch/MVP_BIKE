@@ -3,6 +3,7 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '/api').replace(/\/$/
 interface ApiErrorResponse {
   error?: string
   errors?: Record<string, string>
+  details?: Array<{ field: string; message: string }>
 }
 
 export class ApiRequestError extends Error {
@@ -35,8 +36,14 @@ export async function apiRequest<T>(
   const payload = response.status === 204 ? null : await response.json().catch(() => null)
   if (!response.ok) {
     const errorPayload = payload as ApiErrorResponse | null
+    const details = errorPayload?.details ?? []
+    const fieldErrors = Object.fromEntries(details.map(({ field, message }) => [field || 'form', message]))
+    const firstDetail = details[0]
     const message = errorPayload?.error ?? Object.values(errorPayload?.errors ?? {})[0] ?? `Error del servidor (${response.status}).`
-    throw new ApiRequestError(message, errorPayload?.errors)
+    const detailedMessage = firstDetail
+      ? `${message} ${firstDetail.field ? `${firstDetail.field}: ` : ''}${firstDetail.message}`
+      : message
+    throw new ApiRequestError(detailedMessage, { ...errorPayload?.errors, ...fieldErrors })
   }
   return payload as T
 }

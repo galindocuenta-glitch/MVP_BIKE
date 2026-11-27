@@ -28,7 +28,6 @@
       <a href="#" onclick="scrollToSection('productos')">Bicicletas</a>
       <a href="#" onclick="scrollToSection('nosotros')">Nosotros</a>
       <a href="#" onclick="scrollToSection('servicios')">Servicios</a>
-      <a href="#" onclick="scrollToSection('resenas')">Reseñas</a>
       <a href="#" onclick="scrollToSection('contacto')">Contacto</a>
     </nav>
 
@@ -70,7 +69,6 @@
     <a href="#" onclick="scrollToSection('productos');toggleMobileMenu()">Bicicletas</a>
     <a href="#" onclick="scrollToSection('nosotros');toggleMobileMenu()">Nosotros</a>
     <a href="#" onclick="scrollToSection('servicios');toggleMobileMenu()">Servicios</a>
-    <a href="#" onclick="scrollToSection('resenas');toggleMobileMenu()">Reseñas</a>
     <a href="#" onclick="scrollToSection('contacto');toggleMobileMenu()">Contacto</a>
   </div>
 </header>
@@ -96,11 +94,6 @@
       <div class="stat-item">
         <span class="stat-num">500+</span>
         <span class="stat-label">Bicicletas</span>
-      </div>
-      <div class="stat-divider"></div>
-      <div class="stat-item">
-        <span class="stat-num">4.9 ★</span>
-        <span class="stat-label">Calificación</span>
       </div>
       <div class="stat-divider"></div>
       <div class="stat-item">
@@ -214,52 +207,6 @@
     </div>
   </section>
 
-  <!-- ── REVIEWS ───────────────────────────── -->
-  <section class="reviews-section" id="resenas">
-    <div class="container">
-      <div class="section-header">
-        <h2 class="section-title">Lo que dice nuestra comunidad</h2>
-        <p class="section-sub">Más de 2.000 ciclistas confían en BS Bike Store.</p>
-      </div>
-
-      <div class="reviews-grid" id="reviews-grid">
-        <!-- Rendered by JS -->
-      </div>
-
-      <!-- Review Form -->
-      <div class="review-form-wrap">
-        <h3>Deja tu reseña</h3>
-        <form id="review-form" onsubmit="submitReview(event)">
-          <div class="form-row">
-            <div class="form-group">
-              <label>Nombre</label>
-              <input type="text" id="rv-name" placeholder="Tu nombre" required />
-            </div>
-            <div class="form-group">
-              <label>Bicicleta comprada</label>
-              <input type="text" id="rv-bike" placeholder="Modelo" required />
-            </div>
-          </div>
-          <div class="form-group">
-            <label>Calificación</label>
-            <div class="star-picker" id="star-picker">
-              <span class="star-pick" data-v="1" onclick="pickStar(1)">★</span>
-              <span class="star-pick" data-v="2" onclick="pickStar(2)">★</span>
-              <span class="star-pick" data-v="3" onclick="pickStar(3)">★</span>
-              <span class="star-pick" data-v="4" onclick="pickStar(4)">★</span>
-              <span class="star-pick" data-v="5" onclick="pickStar(5)">★</span>
-            </div>
-          </div>
-          <div class="form-group">
-            <label>Comentario</label>
-            <textarea id="rv-comment" rows="4" placeholder="Cuéntanos tu experiencia..." required></textarea>
-          </div>
-          <button type="submit" class="btn-accent">Publicar Reseña</button>
-        </form>
-      </div>
-    </div>
-  </section>
-
   <!-- ── CONTACT ───────────────────────────── -->
   <section class="contact-section" id="contacto">
     <div class="container contact-grid">
@@ -339,10 +286,6 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           Usuarios
         </a>
-        <a class="admin-nav-item" data-tab="resenas-admin" onclick="switchAdminTab('resenas-admin',this)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-          Reseñas
-        </a>
         <a class="admin-nav-item" data-tab="reportes" onclick="switchAdminTab('reportes',this)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
           Reportes
@@ -387,11 +330,6 @@
             <span class="stat-card-val">16</span>
             <span class="stat-card-trend neutral">Sin cambios</span>
           </div>
-          <div class="stat-card">
-            <span class="stat-card-label">Calificación Promedio</span>
-            <span class="stat-card-val">4.9 ★</span>
-            <span class="stat-card-trend up">Excelente</span>
-          </div>
         </div>
       </div>
 
@@ -419,7 +357,7 @@
         <div class="table-wrap">
           <table class="admin-table">
             <thead>
-              <tr><th>ID</th><th>Nombre</th><th>Categoría</th><th>Precio</th><th>Stock</th><th>Rating</th><th>Acciones</th></tr>
+              <tr><th>ID</th><th>Nombre</th><th>Categoría</th><th>Precio</th><th>Stock</th><th>Acciones</th></tr>
             </thead>
             <tbody id="products-admin-tbody">
               <!-- Rendered by JS -->
@@ -455,21 +393,6 @@
               <tr><td>Carlos Ospina</td><td>carlos@email.com</td><td><span class="badge-status blue">Cliente</span></td><td>5</td><td><span class="badge-status green">Activo</span></td></tr>
               <tr><td>Valentina Ríos</td><td>vale@email.com</td><td><span class="badge-status blue">Cliente</span></td><td>3</td><td><span class="badge-status green">Activo</span></td></tr>
               <tr><td>Admin BS</td><td>admin@bsbikestore.co</td><td><span class="badge-status orange">Admin</span></td><td>—</td><td><span class="badge-status green">Activo</span></td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- Reseñas Admin -->
-      <div class="admin-tab" id="tab-resenas-admin">
-        <h2 class="admin-title">Reseñas</h2>
-        <div class="table-wrap">
-          <table class="admin-table">
-            <thead>
-              <tr><th>Nombre</th><th>Bicicleta</th><th>Rating</th><th>Comentario</th><th>Fecha</th><th>Acción</th></tr>
-            </thead>
-            <tbody id="reviews-admin-tbody">
-              <!-- Rendered by JS -->
             </tbody>
           </table>
         </div>
@@ -532,7 +455,6 @@
         <li><a href="#" onclick="scrollToSection('productos')">Bicicletas</a></li>
         <li><a href="#" onclick="scrollToSection('servicios')">Servicios</a></li>
         <li><a href="#" onclick="scrollToSection('nosotros')">Sobre Nosotros</a></li>
-        <li><a href="#" onclick="scrollToSection('resenas')">Reseñas</a></li>
       </ul>
     </div>
     <div class="footer-links">

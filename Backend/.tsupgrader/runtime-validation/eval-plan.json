@@ -2,9 +2,10 @@
   "projectType": "server",
   "setup": [
     {
-      "command": "npm",
+      "command": "pnpm",
       "args": [
-        "ci"
+        "install",
+        "--frozen-lockfile"
       ],
       "timeoutSeconds": 600
     }
@@ -13,7 +14,7 @@
     {
       "name": "backend-build",
       "kind": "process",
-      "command": "npm",
+      "command": "pnpm",
       "args": [
         "run",
         "build"
@@ -25,7 +26,7 @@
     {
       "name": "auth-me-requires-authentication",
       "kind": "http-probe",
-      "startCommand": "npm",
+      "startCommand": "pnpm",
       "startArgs": [
         "run",
         "dev"

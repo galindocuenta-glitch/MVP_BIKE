@@ -1,6 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react'
-import logoImg from './assets/logo-user.png'
-import footerLogoImg from './assets/logo-user.png'
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
+import { useGSAP } from '@gsap/react'
+import { gsap } from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import logoImg from './assets/logo-bs-transparent.png'
 import bike1Img from './assets/bike1.png'
 import terrainTitanImg from './assets/catalog/terrain/terrain-1.png'
 import terrainScorpionImg from './assets/catalog/terrain/terrain-2.png'
@@ -36,9 +39,129 @@ import {
 } from './image-library'
 import { apiRequest, ApiRequestError } from './api'
 import { downloadXlsx } from './xlsx'
+import { isOfferExpired } from './offers'
+import {
+  isOrderAwaitingAttention,
+  isOrderAwaitingDelivery,
+  isOrderDelivered,
+  isOrderPendingPayment,
+} from './order-queues'
 import { jsPDF } from 'jspdf'
 
 let cartAudioContext: AudioContext | null = null
+gsap.registerPlugin(useGSAP, ScrollTrigger)
+
+type HeroCarouselDirection = 'izquierda' | 'derecha' | 'alternada'
+type CatalogAnimationVariant = 'tarjeta' | 'imagen' | 'tarjeta+imagen'
+type CatalogScrollMode = 'toggleActions' | 'scrub'
+
+const CONFIG = {
+  colores: {
+    acento: '#00e676',
+    fondo: '#0a0a0a',
+    overlay: 'rgba(0,0,0,0.55)',
+  },
+  carrusel: {
+    direccion: 'izquierda' as HeroCarouselDirection,
+    duracionSlide: 5.5,
+    duracionTransicion: 1.4,
+    easeTransicion: 'power3.inOut',
+    zoomPorSlide: { desde: 1.12, hasta: 1 },
+    parallaxEntreCapas: 0.15,
+    pausarAlHover: false,
+    loop: true,
+  },
+  entrada: {
+    breakpointMovil: 767,
+    encabezado: { y: -14, duracion: 0.42 },
+    zoomFondo: { desde: 1.15, hasta: 1, duracion: 2.2, ease: 'power2.out' },
+    badge: { y: 20, duracion: 0.8, ease: 'power3.out' },
+    titulo: { y: 60, rotateX: -35, stagger: 0.08, duracion: 1.1, ease: 'power4.out' },
+    resto: { y: 30, stagger: 0.15, duracion: 0.9, ease: 'power3.out' },
+    chat: { y: 12, duracion: 0.42 },
+  },
+  transiciones: { hoverBoton: 0.25 },
+  scroll: {
+    parallaxFondo: 0.25,
+    contenidoY: -80,
+    contenidoOpacidad: 0,
+    scrub: 1,
+  },
+  // Parámetros ajustables de entrada, salida y hover de las tarjetas del catálogo.
+  catalogo: {
+    variante: 'tarjeta+imagen' as CatalogAnimationVariant,
+    tarjeta: {
+      escalaDesde: 0.88,
+      escalaHasta: 1,
+      opacidadDesde: 0,
+      yDesde: 40,
+      duracion: 0.9,
+      ease: 'power3.out',
+    },
+    imagen: {
+      escalaDesde: 1.25,
+      escalaHasta: 1,
+      duracion: 1.2,
+      ease: 'power2.out',
+    },
+    scroll: {
+      inicio: 'top 88%',
+      fin: 'top 55%',
+      modo: 'toggleActions' as CatalogScrollMode,
+      toggleActions: 'play none none reverse',
+      scrub: 0.6,
+      soloUnaVez: false,
+    },
+    escalonado: {
+      activo: true,
+      separacion: 0.08,
+    },
+    hover: {
+      escala: 1.03,
+      duracion: 0.35,
+      bordeAcento: '#00e676',
+    },
+    movil: {
+      escalaDesde: 0.94,
+      yDesde: 24,
+      duracion: 0.7,
+      soloUnaVez: true,
+    },
+  },
+  imagenes: [
+    { src: roadGaviaImg, alt: 'Bicicleta de montaña roja y amarilla en un sendero boscoso', posicionFoco: '50% 50%' },
+    { src: '/images/bikes/road-pinarello.jpeg', alt: 'Bicicleta de ruta azul frente a montañas', posicionFoco: '50% 50%' },
+    { src: '/images/bikes/road-sworks.jpeg', alt: 'Bicicleta de ruta de alto rendimiento en una carretera de montaña', posicionFoco: '50% 50%' },
+    { src: '/images/bikes/road-trek.jpeg', alt: 'Bicicleta de ruta roja en fondo claro', posicionFoco: '50% 50%' },
+    { src: '/images/bikes/road-canyon-aeroad.jpeg', alt: 'Bicicleta de ruta blanca en una avenida arbolada', posicionFoco: '50% 50%' },
+  ],
+} as const
+
+type HeroCustomProperties = React.CSSProperties & {
+  '--hero-accent': string
+  '--hero-background': string
+  '--hero-overlay': string
+  '--hero-cta-transition-duration': string
+}
+
+type CatalogCustomProperties = React.CSSProperties & {
+  '--catalog-hover-scale': number
+  '--catalog-hover-duration': string
+  '--catalog-hover-accent': string
+}
+
+const HERO_STYLE: HeroCustomProperties = {
+  '--hero-accent': CONFIG.colores.acento,
+  '--hero-background': CONFIG.colores.fondo,
+  '--hero-overlay': CONFIG.colores.overlay,
+  '--hero-cta-transition-duration': `${CONFIG.transiciones.hoverBoton}s`,
+}
+
+const CATALOG_STYLE: CatalogCustomProperties = {
+  '--catalog-hover-scale': CONFIG.catalogo.hover.escala,
+  '--catalog-hover-duration': `${CONFIG.catalogo.hover.duracion}s`,
+  '--catalog-hover-accent': CONFIG.catalogo.hover.bordeAcento,
+}
 
 function playCartAddedSound(): void {
   try {
@@ -114,17 +237,35 @@ const gal = (img: string, _pool: string[], _offset: number) => [img]
 
 // ─── BSLogo ───────────────────────────────────────────────────────────────────
 function BSLogo({ size = 48, dark = false, withBackground = true }: { size?: number; dark?: boolean; withBackground?: boolean }) {
+  const logoRef = useRef<HTMLImageElement>(null)
+  const prefersReducedMotion = useReducedMotion()
+
+  useLayoutEffect(() => {
+    const logo = logoRef.current
+    if (!logo || prefersReducedMotion) return
+
+    const context = gsap.context(() => {
+      gsap.fromTo(
+        logo,
+        { autoAlpha: 0, scale: 0.92, rotate: -4 },
+        { autoAlpha: 1, scale: 1, rotate: 0, duration: 0.9, ease: 'power3.out', clearProps: 'transform,opacity,visibility' },
+      )
+    }, logo)
+    return () => context.revert()
+  }, [prefersReducedMotion])
+
   if (dark) {
     // On dark backgrounds: white circular mat so the green logo pops
     return (
       <div className={withBackground ? 'bg-white' : undefined} style={{ width: size, height: size, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0, padding: size * 0.06 }}>
-        <img src={logoImg} alt="BS" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+        <img ref={logoRef} src={logoImg} alt="BS" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
       </div>
     )
   }
   // On light backgrounds: circular logo, no blend mode needed
   return (
     <img
+      ref={logoRef}
       src={logoImg}
       alt="BS Bike Store"
       style={{ height: size, width: size, objectFit: 'contain', flexShrink: 0 }}
@@ -165,6 +306,7 @@ interface PersistedOrder {
 interface CustomerOrder {
   id: number
   status: string
+  paymentStatus: string | null
   total: number
   createdAt: string
   invoiceNumber: string | null
@@ -185,7 +327,6 @@ const NAV_LINKS = [
   { label: 'Bicicletas', section: 'productos' },
   { label: 'Repuestos y Partes', section: 'repuestos' },
   { label: 'Taller y Servicios', section: 'servicios' },
-  { label: 'Reseñas', section: 'resenas' },
 ]
 
 type NavMenuLink = { label: string; section: string; category?: string }
@@ -254,23 +395,10 @@ const NAV_MENU_CONTENT: Record<string, NavMenuContent> = {
       link: { label: 'Explorar servicios', section: 'servicios' },
     },
   },
-  Reseñas: {
-    columns: [
-      { heading: 'Comunidad', links: [
-        { label: 'Opiniones de ciclistas', section: 'resenas' },
-        { label: 'Bicicletas destacadas', section: 'productos', category: 'Todas' },
-      ] },
-    ],
-    featured: {
-      eyebrow: 'Experiencias reales',
-      title: 'Pedalea con confianza',
-      description: 'Conoce lo que otros ciclistas opinan de sus bicicletas.',
-      link: { label: 'Leer reseñas', section: 'resenas' },
-    },
-  },
 }
 
 type ProductSpec = { label: string; value: string }
+const BIKE_SPEC_TEMPLATE = ['Marco', 'Transmisión', 'Frenos', 'Suspensión', 'Tamaño de rin', 'Peso']
 
 interface Product {
   id: number
@@ -282,8 +410,6 @@ interface Product {
   offerTitle?: string | null
   offerId?: number | null
   priceLabel: string
-  rating: number
-  reviews: number
   img: string
   badge: string | null
   gallery: string[]
@@ -291,17 +417,6 @@ interface Product {
   description: string
   stock: number
   darkBg?: boolean
-}
-
-interface PublicReview {
-  id: number
-  productId: number
-  productName: string
-  rating: number
-  comment: string
-  createdAt: string
-  author: string
-  verifiedPurchase: boolean
 }
 
 const MTN = 'https://images.unsplash.com/photo-1779114690396-a1115352c0cb?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&w=800'
@@ -338,7 +453,7 @@ const ALL_PRODUCTS: Product[] = [
   // ── TODO TERRENO ──────────────────────────────────────────────────
   {
     id: 1, name: 'SANTA CRUZ V10 DH', category: 'Todo Terreno',
-    price: 34500000, priceLabel: '$34.500.000', rating: 4.8, reviews: 312, badge: 'premium',
+    price: 34500000, priceLabel: '$34.500.000', badge: 'premium',
     img: terrainTitanImg, stock: 8,
     gallery: gal(terrainTitanImg, MTB, 0),
     description: 'La Santa Cruz V10 DH es una bicicleta de descenso de competición diseñada para ofrecer velocidad, control y estabilidad en los terrenos más exigentes.',
@@ -349,7 +464,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 2, name: 'CANYON SENDER CFR', category: 'Todo Terreno',
-    price: 25500000, priceLabel: '$25.500.000', rating: 4.9, reviews: 187, badge: 'Premium',
+    price: 25500000, priceLabel: '$25.500.000', badge: 'Premium',
     img: terrainScorpionImg, stock: 5,
     gallery: gal(terrainScorpionImg, MTB, 1),
     description: 'La Canyon Sender CFR es una bicicleta de downhill orientada a la competición, creada para mantener precisión y control a alta velocidad.',
@@ -360,7 +475,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 3, name: 'SCOTT GAMBLER TUNED 900', category: 'Todo Terreno',
-    price: 29500000, priceLabel: '$29.500.000', rating: 4.9, reviews: 143, badge: 'Nuevo',
+    price: 29500000, priceLabel: '$29.500.000', badge: 'Nuevo',
     img: terrainHawkImg, stock: 6,
     gallery: gal(terrainHawkImg, MTB, 2),
     description: 'La Scott Gambler Tuned 900 es una bicicleta de descenso de alto rendimiento, desarrollada para afrontar circuitos técnicos y grandes impactos.',
@@ -371,7 +486,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 4, name: 'SPECIALIZED S-WORKS DEMO', category: 'Todo Terreno',
-    price: 36000000, priceLabel: '$36.000.000', rating: 4.8, reviews: 108, badge: 'Aventura',
+    price: 36000000, priceLabel: '$36.000.000', badge: 'Aventura',
     img: terrainVesubioImg, stock: 4,
     gallery: gal(terrainVesubioImg, MTB, 3),
     description: 'La Specialized S-Works Demo es una bicicleta de downhill de nivel profesional, enfocada en la máxima velocidad y respuesta en descenso.',
@@ -382,7 +497,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 5, name: 'TREK SESSION 9.8', category: 'Todo Terreno',
-    price: 23000000, priceLabel: '$23.000.000', rating: 5.0, reviews: 221, badge: 'Top Pick',
+    price: 23000000, priceLabel: '$23.000.000', badge: 'Top Pick',
     img: terrainBaltoroImg, stock: 3,
     gallery: gal(terrainBaltoroImg, MTB, 4),
     description: 'La Trek Session 9.8 es una bicicleta de downhill preparada para descensos rápidos, saltos y terrenos técnicos de alta exigencia.',
@@ -393,7 +508,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 6, name: 'YT TUES CF CORE 4', category: 'Todo Terreno',
-    price: 19600000, priceLabel: '$19.600.000', rating: 4.7, reviews: 95, badge: null,
+    price: 19600000, priceLabel: '$19.600.000', badge: null,
     img: terrainCorvusImg, stock: 9,
     gallery: gal(terrainCorvusImg, MTB, 5),
     description: 'La YT Tues CF Core 4 es una bicicleta de downhill de alto desempeño, concebida para ofrecer control y confianza en las líneas más agresivas.',
@@ -404,7 +519,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 16, name: 'COMMENCAL SUPREME DH V5', category: 'Todo Terreno',
-    price: 24200000, priceLabel: '$24.200.000', rating: 4.8, reviews: 67, badge: 'Nuevo',
+    price: 24200000, priceLabel: '$24.200.000', badge: 'Nuevo',
     img: terrainAquilaImg, stock: 5,
     gallery: gal(terrainAquilaImg, MTB, 2),
     description: 'La Commencal Supreme DH V5 es una bicicleta de downhill de competición, desarrollada para mantener velocidad y estabilidad en circuitos exigentes.',
@@ -415,7 +530,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 17, name: 'TREK SESSION FACTORY RACING DH', category: 'Todo Terreno',
-    price: 23000000, priceLabel: '$23.000.000', rating: 4.6, reviews: 154, badge: null,
+    price: 23000000, priceLabel: '$23.000.000', badge: null,
     img: terrainHurricaneImg, stock: 12,
     gallery: gal(terrainHurricaneImg, MTB, 4),
     description: 'La Trek Session Factory Racing DH es una bicicleta de descenso inspirada en la competición, preparada para máxima velocidad y control.',
@@ -426,7 +541,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 18, name: 'SPECIALIZED ENDURO COMP', category: 'Todo Terreno',
-    price: 22200000, priceLabel: '$22.200.000', rating: 4.7, reviews: 88, badge: null,
+    price: 22200000, priceLabel: '$22.200.000', badge: null,
     img: terrainStormImg, stock: 7,
     gallery: gal(terrainStormImg, MTB, 3),
     description: 'La Specialized Enduro Comp es una bicicleta de enduro diseñada para combinar eficiencia en ascensos con confianza y control en los descensos.',
@@ -438,7 +553,7 @@ const ALL_PRODUCTS: Product[] = [
   // ── ELÉCTRICAS ────────────────────────────────────────────────────
   {
     id: 7, name: 'SPECIALIZED TURBO LEVO COMP', category: 'Eléctrica',
-    price: 5900000, priceLabel: '$5.900.000', rating: 4.9, reviews: 143, badge: 'Más Vendido',
+    price: 5900000, priceLabel: '$5.900.000', badge: 'Más Vendido',
     img: OFFICIAL_BIKE_IMAGES.electricSpecializedBrown, stock: 5,
     gallery: gal(OFFICIAL_BIKE_IMAGES.electricSpecializedBrown, EMTB, 0),
     description: 'Bicicleta eléctrica de montaña de doble suspensión, con motor integrado y geometría para senderos técnicos.',
@@ -449,7 +564,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 8, name: 'SPECIALIZED TURBO LEVO SL', category: 'Eléctrica',
-    price: 4800000, priceLabel: '$4.800.000', rating: 4.8, reviews: 89, badge: 'Nuevo',
+    price: 4800000, priceLabel: '$4.800.000', badge: 'Nuevo',
     img: OFFICIAL_BIKE_IMAGES.electricSpecializedForest, stock: 4,
     gallery: gal(OFFICIAL_BIKE_IMAGES.electricSpecializedForest, EMTB, 1),
     description: 'Bicicleta eléctrica de montaña con doble suspensión, motor visible y configuración orientada al trail.',
@@ -460,7 +575,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 9, name: 'SANTA CRUZ HECKLER SL', category: 'Eléctrica',
-    price: 5200000, priceLabel: '$5.200.000', rating: 4.8, reviews: 62, badge: null,
+    price: 5200000, priceLabel: '$5.200.000', badge: null,
     img: OFFICIAL_BIKE_IMAGES.electricSantaCruzPurple, stock: 7,
     gallery: gal(OFFICIAL_BIKE_IMAGES.electricSantaCruzPurple, EMTB, 2),
     description: 'E-MTB Santa Cruz con doble suspensión, motor integrado y cuadro preparado para recorridos de montaña.',
@@ -471,7 +586,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 10, name: 'SCOTT PATRON eRIDE', category: 'Eléctrica',
-    price: 6500000, priceLabel: '$6.500.000', rating: 4.9, reviews: 55, badge: 'Premium',
+    price: 6500000, priceLabel: '$6.500.000', badge: 'Premium',
     img: OFFICIAL_BIKE_IMAGES.electricScott, stock: 3,
     gallery: gal(OFFICIAL_BIKE_IMAGES.electricScott, EMTB, 3),
     description: 'Bicicleta eléctrica Scott de montaña con doble suspensión, asistencia integrada y componentes para trail.',
@@ -482,7 +597,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 20, name: 'SANTA CRUZ HECKLER', category: 'Eléctrica',
-    price: 4200000, priceLabel: '$4.200.000', rating: 4.7, reviews: 48, badge: null,
+    price: 4200000, priceLabel: '$4.200.000', badge: null,
     img: OFFICIAL_BIKE_IMAGES.electricSantaCruzBlack, stock: 6,
     gallery: gal(OFFICIAL_BIKE_IMAGES.electricSantaCruzBlack, EMTB, 3),
     description: 'E-MTB Santa Cruz de doble suspensión, con motor integrado y montaje diseñado para rutas de montaña.',
@@ -493,7 +608,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 21, name: 'S-Works Epic FSR World Cup', category: 'Eléctrica',
-    price: 3800000, priceLabel: '$3.800.000', rating: 4.6, reviews: 37, badge: null,
+    price: 3800000, priceLabel: '$3.800.000', badge: null,
     img: electricBremenImg, stock: 8,
     gallery: gal(electricBremenImg, EMTB, 1),
     description: 'La GW Bremen 350W es una opción práctica para la movilidad sostenible. Su motor eléctrico y equipamiento urbano permiten recorrer la ciudad con comodidad y asistencia eficiente.',
@@ -507,7 +622,7 @@ const ALL_PRODUCTS: Product[] = [
   // ── RUTA ──────────────────────────────────────────────────────────
   {
     id: 11, name: 'CANYON AEROAD CFR', category: 'Ruta',
-    price: 3490000, priceLabel: '$3.490.000', rating: 5.0, reviews: 76, badge: 'Pro Tour',
+    price: 3490000, priceLabel: '$3.490.000', badge: 'Pro Tour',
     img: OFFICIAL_BIKE_IMAGES.roadCanyon, stock: 3,
     gallery: gal(OFFICIAL_BIKE_IMAGES.roadCanyon, ROAD, 0),
     description: 'Bicicleta de ruta aerodinámica Canyon con manillar drop y ruedas de perfil alto, preparada para velocidad en carretera.',
@@ -518,7 +633,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 12, name: 'PINARELLO DOGMA F', category: 'Ruta',
-    price: 2890000, priceLabel: '$2.890.000', rating: 4.9, reviews: 94, badge: 'Más Vendido',
+    price: 2890000, priceLabel: '$2.890.000', badge: 'Más Vendido',
     img: OFFICIAL_BIKE_IMAGES.roadPinarello, stock: 5,
     gallery: gal(OFFICIAL_BIKE_IMAGES.roadPinarello, ROAD, 2),
     description: 'Bicicleta de carretera Pinarello con cuadro aerodinámico, manillar drop y ruedas de alto perfil.',
@@ -529,7 +644,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 22, name: 'SPECIALIZED S-WORKS TARMAC SL8', category: 'Ruta',
-    price: 4100000, priceLabel: '$4.100.000', rating: 5.0, reviews: 41, badge: 'Top de Gama',
+    price: 4100000, priceLabel: '$4.100.000', badge: 'Top de Gama',
     img: OFFICIAL_BIKE_IMAGES.roadSWorks, stock: 2,
     gallery: gal(OFFICIAL_BIKE_IMAGES.roadSWorks, ROAD, 4),
     description: 'Bicicleta de carretera S-Works con cuadro aerodinámico, manillar drop y ruedas Roval de perfil alto.',
@@ -540,7 +655,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 23, name: 'TREK MADONE', category: 'Ruta',
-    price: 2450000, priceLabel: '$2.450.000', rating: 4.8, reviews: 63, badge: null,
+    price: 2450000, priceLabel: '$2.450.000', badge: null,
     img: OFFICIAL_BIKE_IMAGES.roadTrek, stock: 7,
     gallery: gal(OFFICIAL_BIKE_IMAGES.roadTrek, ROAD, 3),
     description: 'Bicicleta de carretera Trek Madone con cuadro aerodinámico, manillar drop y ruedas Bontrager de perfil alto.',
@@ -552,7 +667,7 @@ const ALL_PRODUCTS: Product[] = [
   // ── INFANTIL ──────────────────────────────────────────────────────
   {
     id: 13, name: 'GW DANCER 12', category: 'Infantil',
-    price: 420000, priceLabel: '$420.000', rating: 4.9, reviews: 218, badge: 'Más Vendido',
+    price: 420000, priceLabel: '$420.000', badge: 'Más Vendido',
     img: kidsDancerImg, stock: 14,
     gallery: gal(kidsDancerImg, KIDS, 0),
     description: 'La GW Dancer es la bicicleta infantil más querida de la línea GW. Diseño colorido y alegre, con ruedas de apoyo removibles, frenos de mano de fácil presión y guardabarros para proteger a los pequeños en sus aventuras.',
@@ -565,7 +680,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 14, name: 'JEEP MANASLU 16', category: 'Infantil',
-    price: 520000, priceLabel: '$520.000', rating: 4.7, reviews: 176, badge: null,
+    price: 520000, priceLabel: '$520.000', badge: null,
     img: kidsManaslu16Img, stock: 10,
     gallery: gal(kidsManaslu16Img, KIDS, 2),
     description: 'La JEEP Manaslu 16 combina la solidez de la marca JEEP con las necesidades de los pequeños ciclistas. Marco robusto, llantas gruesas para mayor estabilidad y diseño aventurero que emociona a niños y padres.',
@@ -578,7 +693,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 15, name: 'OPTIMUS SKADI 2 RIN 16', category: 'Infantil',
-    price: 680000, priceLabel: '$680.000', rating: 4.9, reviews: 134, badge: 'Premium',
+    price: 680000, priceLabel: '$680.000', badge: 'Premium',
     img: kidsSkadiImg, stock: 8,
     gallery: gal(kidsSkadiImg, KIDS, 3),
     description: 'La Optimus Skadi 2 Rin 16 es una bicicleta infantil ligera y resistente. Sus componentes están pensados para que los niños más activos disfruten de una bicicleta segura y fácil de manejar.',
@@ -591,7 +706,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 24, name: 'GW SHADOW 12', category: 'Infantil',
-    price: 380000, priceLabel: '$380.000', rating: 4.8, reviews: 97, badge: null,
+    price: 380000, priceLabel: '$380.000', badge: null,
     img: kidsShadowImg, stock: 16,
     gallery: gal(kidsShadowImg, KIDS, 1),
     description: 'La GW Shadow es una bicicleta infantil perfecta para los primeros pedales. Con diseño deportivo y colores llamativos, incluye ruedas de apoyo, timbre, reflectores y todo lo que un niño necesita para comenzar a pedalear de manera segura.',
@@ -604,7 +719,7 @@ const ALL_PRODUCTS: Product[] = [
   },
   {
     id: 25, name: 'JEEP MANASLU 20', category: 'Infantil',
-    price: 590000, priceLabel: '$590.000', rating: 4.7, reviews: 82, badge: null,
+    price: 590000, priceLabel: '$590.000', badge: null,
     img: kidsManaslu20Img, stock: 9,
     gallery: gal(kidsManaslu20Img, KIDS, 4),
     description: 'La JEEP Manaslu 20 es el siguiente paso en la línea JEEP infantil. Para niños más grandes que ya pedalean con confianza, con rin de 20 pulgadas, múltiples velocidades y frenos sólidos para mayor independencia.',
@@ -922,17 +1037,6 @@ function ProductDetailModal({
               <h2 className="text-3xl font-black text-[#1A1A1A] mb-1" style={{ fontFamily: 'Montserrat, sans-serif' }}>
                 {product.name}
               </h2>
-              <div className="flex items-center gap-2 mb-3">
-                <div className="flex items-center gap-0.5">
-                  {[1,2,3,4,5].map((s) => (
-                    <svg key={s} className={`w-4 h-4 ${s <= Math.round(product.rating) ? 'fill-[#0D5C3A] text-[#0D5C3A]' : 'fill-gray-200 text-gray-200'}`} viewBox="0 0 20 20">
-                      <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                    </svg>
-                  ))}
-                </div>
-                <span className="text-sm text-gray-500">{product.rating} ({product.reviews} reseñas)</span>
-              </div>
-
               <p className="text-gray-500 text-xs leading-relaxed mb-4">{product.description}</p>
 
               {/* Specs */}
@@ -1018,112 +1122,6 @@ function ProductDetailModal({
         </div>
       </div>
     </>
-  )
-}
-
-function StarRating({ rating }: { rating: number }) {
-  return (
-    <div className="flex items-center gap-0.5">
-      {[1, 2, 3, 4, 5].map((s) => (
-        <svg
-          key={s}
-          className={`w-3.5 h-3.5 ${s <= Math.round(rating) ? 'fill-[#0D5C3A] text-[#0D5C3A]' : 'fill-gray-200 text-gray-200'}`}
-          viewBox="0 0 20 20"
-        >
-          <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-        </svg>
-      ))}
-    </div>
-  )
-}
-
-function ReviewForm({
-  products,
-  user,
-  onRequestLogin,
-  onSubmit,
-}: {
-  products: Product[]
-  user: AuthUser | null
-  onRequestLogin: () => void
-  onSubmit: (review: { productId: number; rating: number; comment: string }) => Promise<void>
-}) {
-  const [reviewComment, setReviewComment] = useState('')
-  const [reviewRating, setReviewRating] = useState(0)
-  const [reviewHover, setReviewHover] = useState(0)
-  const [productId, setProductId] = useState(products[0]?.id ?? 0)
-  const [reviewSubmitted, setReviewSubmitted] = useState(false)
-  const [reviewError, setReviewError] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-
-  useEffect(() => {
-    if (!products.some((product) => product.id === productId)) setProductId(products[0]?.id ?? 0)
-  }, [products, productId])
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!user) { onRequestLogin(); return }
-    if (!productId) { setReviewError('Selecciona el producto que quieres calificar.'); return }
-    if (reviewComment.trim().length < 10) { setReviewError('El comentario debe tener al menos 10 caracteres.'); return }
-    if (reviewRating === 0) { setReviewError('Selecciona una calificación de estrellas.'); return }
-    setSubmitting(true)
-    setReviewError('')
-    try {
-      await onSubmit({ productId, rating: reviewRating, comment: reviewComment.trim() })
-      setReviewSubmitted(true)
-    } catch (error) {
-      setReviewError(error instanceof Error ? error.message : 'No fue posible enviar la reseña.')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  if (reviewSubmitted) {
-    return (
-      <div className="mt-12 bg-white rounded-2xl p-8 shadow-sm border border-[#0D5C3A]/20 text-center">
-        <div className="w-14 h-14 bg-[#0D5C3A]/10 rounded-full flex items-center justify-center mx-auto mb-4">
-          <svg className="w-7 h-7 text-[#0D5C3A]" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
-        </div>
-        <p className="font-black text-[#1A1A1A] text-xl mb-1" style={{fontFamily:'Montserrat, sans-serif'}}>¡Gracias por tu reseña!</p>
-        <p className="text-gray-500 text-sm">La reseña quedó pendiente de moderación y aparecerá cuando sea aprobada.</p>
-      </div>
-    )
-  }
-
-  return (
-    <form onSubmit={handleSubmit} className="mt-12 bg-white rounded-2xl p-8 shadow-sm border border-gray-100">
-      <h3 className="text-xl font-black text-[#1A1A1A] mb-1" style={{fontFamily:'Montserrat, sans-serif'}}>¿Tienes una bicicleta de BS?</h3>
-      <p className="text-gray-500 text-sm mb-6">{user ? `Reseña como ${user.name}. Tu opinión se publicará después de moderación.` : 'Inicia sesión para compartir tu experiencia. Todas las reseñas son moderadas.'}</p>
-      <div className="space-y-5">
-        <div>
-          <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Producto</label>
-          <select value={productId} onChange={(event) => setProductId(Number(event.target.value))} className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D5C3A]/30" disabled={!products.length}>
-            {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
-          </select>
-        </div>
-        <div>
-          <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Tu calificación</label>
-          <div className="flex items-center gap-1">
-            {[1,2,3,4,5].map(s => (
-              <button key={s} type="button" onClick={() => setReviewRating(s)} onMouseEnter={() => setReviewHover(s)} onMouseLeave={() => setReviewHover(0)} className="transition-transform hover:scale-125">
-                <svg className={`w-8 h-8 transition-colors ${s <= (reviewHover || reviewRating) ? 'fill-[#0D5C3A] text-[#0D5C3A]' : 'fill-gray-200 text-gray-200'}`} viewBox="0 0 20 20">
-                  <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"/>
-                </svg>
-              </button>
-            ))}
-            {reviewRating > 0 && <span className="ml-2 text-sm font-bold text-[#0D5C3A]">{['','Malo','Regular','Bueno','Muy bueno','Excelente'][reviewRating]}</span>}
-          </div>
-        </div>
-        <div>
-          <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Tu comentario *</label>
-          <textarea value={reviewComment} onChange={e=>setReviewComment(e.target.value)} placeholder="Cuéntanos tu experiencia con tu bicicleta BS..." rows={4} className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D5C3A]/30 focus:border-[#0D5C3A] transition-all resize-none" />
-        </div>
-        {reviewError && <p className="text-xs text-red-500 font-semibold bg-red-50 border border-red-200 rounded-xl px-3 py-2">{reviewError}</p>}
-        <button type="submit" disabled={submitting || !products.length} className="bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-black px-8 py-3.5 rounded-full text-sm tracking-wide transition-colors disabled:opacity-50">
-          {submitting ? 'Enviando…' : user ? 'Enviar reseña' : 'Iniciar sesión para reseñar'}
-        </button>
-      </div>
-    </form>
   )
 }
 
@@ -1544,9 +1542,11 @@ function PartsModal({
 
 function ServiceModal({
   service,
+  products,
   onClose,
 }: {
   service: (typeof SERVICES)[0] | null
+  products: Product[]
   onClose: () => void
 }) {
   const [name, setName] = useState('')
@@ -1663,7 +1663,23 @@ function ServiceModal({
                 </div>
                 <div>
                   <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Bicicleta / modelo</label>
-                  <input value={bike} onChange={(e) => setBike(e.target.value)} required minLength={2} maxLength={120} placeholder="Marca y modelo" className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors" />
+                  <input
+                    value={bike}
+                    onChange={(e) => setBike(e.target.value)}
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    list="service-bike-models"
+                    autoComplete="off"
+                    placeholder="Busca o escribe marca y modelo"
+                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors"
+                  />
+                  <datalist id="service-bike-models">
+                    {products.map((product) => (
+                      <option key={product.id} value={product.name} label={product.category} />
+                    ))}
+                  </datalist>
+                  <p className="text-xs text-gray-400 mt-1">Escribe para filtrar los modelos del catálogo o ingresa otra bicicleta.</p>
                 </div>
                 {service.title.toLowerCase().includes('mantenimiento') ? (
                   <>
@@ -1754,6 +1770,7 @@ const OPEN_CHAT_EVENT = 'bike-store:open-chat'
 
 function FloatingChatWidget({ user }: { user: AuthUser | null }) {
   const [sessionId, setSessionId] = useState('')
+  const [hasRequested, setHasRequested] = useState(false)
   const [isOpen, setIsOpen] = useState(false)
   const [isDismissed, setIsDismissed] = useState(false)
   const [messages, setMessages] = useState<ChatWidgetMessage[]>([])
@@ -1769,6 +1786,7 @@ function FloatingChatWidget({ user }: { user: AuthUser | null }) {
 
   useEffect(() => {
     const openChat = () => {
+      setHasRequested(true)
       setIsDismissed(false)
       setIsOpen(true)
     }
@@ -1891,7 +1909,7 @@ function FloatingChatWidget({ user }: { user: AuthUser | null }) {
 
   const inputClass = 'w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-800 outline-none transition-colors focus:border-[#0D5C3A] focus:ring-2 focus:ring-[#0D5C3A]/15'
 
-  if (isDismissed) return null
+  if (!hasRequested || isDismissed) return null
 
   return (
     <div className="bike-chat-widget fixed bottom-4 right-4 z-[130] flex flex-col items-end gap-3">
@@ -2007,18 +2025,20 @@ function FloatingChatWidget({ user }: { user: AuthUser | null }) {
         </section>
       )}
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          aria-label={isOpen ? 'Cerrar asesoría' : 'Solicitar asesoría'}
-          aria-expanded={isOpen}
-          onClick={() => setIsOpen((open) => !open)}
-          className="bike-chat-widget__action flex min-h-12 items-center gap-2 rounded-full bg-[#0D5C3A] px-5 py-3.5 font-bold text-white shadow-xl transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#1A8A5A] hover:shadow-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D5C3A]"
-        >
-          <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-            <path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z" />
-          </svg>
-          <span>{isOpen ? 'Cerrar chat' : 'Solicitar asesoría'}</span>
-        </button>
+        <div className="inline-flex">
+          <button
+            type="button"
+            aria-label={isOpen ? 'Cerrar asesoría' : 'Solicitar asesoría'}
+            aria-expanded={isOpen}
+            onClick={() => setIsOpen((open) => !open)}
+            className="bike-chat-widget__action flex min-h-12 items-center gap-2 rounded-full bg-[#0D5C3A] px-5 py-3.5 font-bold text-white shadow-xl transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#1A8A5A] hover:shadow-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D5C3A]"
+          >
+            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+              <path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z" />
+            </svg>
+            <span>{isOpen ? 'Cerrar chat' : 'Solicitar asesoría'}</span>
+          </button>
+        </div>
         <button
           type="button"
           aria-label="Ocultar el asistente de chat"
@@ -2322,6 +2342,7 @@ function CheckoutModal({
   onClose: () => void
   onSuccess: (order: PersistedOrder) => void
 }) {
+  const prefersReducedMotion = useReducedMotion()
   const [step, setStep] = useState<CheckoutStep>('envio')
   const [payMethod, setPayMethod] = useState<PayMethod>('efectivo')
   const [processing, setProcessing] = useState(false)
@@ -2342,7 +2363,7 @@ function CheckoutModal({
   const [efectivoPunto, setEfectivoPunto] = useState('efecty')
 
   const total = items.reduce((s, i) => s + i.price * i.qty, 0)
-  const iva = Math.round(total * 0.19)
+  const iva = Math.floor((total * 19 + 50) / 100)
   const grandTotal = total + iva
 
   const inputCls = 'w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D5C3A]/30 focus:border-[#0D5C3A] transition-all'
@@ -2366,6 +2387,7 @@ function CheckoutModal({
   const handlePay = async () => {
     setFormError('')
     setProcessing(true)
+    const startedAt = performance.now()
     try {
       const order = await apiRequest<PersistedOrder>('/orders', {
         method: 'POST',
@@ -2383,6 +2405,11 @@ function CheckoutModal({
           },
         },
       })
+      const minimumAnimationMs = prefersReducedMotion ? 0 : 1800
+      const remainingAnimationMs = minimumAnimationMs - (performance.now() - startedAt)
+      if (remainingAnimationMs > 0) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, remainingAnimationMs))
+      }
       setSavedOrder(order)
       setStep('confirmacion')
     } catch (err) {
@@ -2391,6 +2418,30 @@ function CheckoutModal({
       setProcessing(false)
     }
   }
+
+  useEffect(() => {
+    if (step !== 'confirmacion' || !savedOrder || savedOrder.invoice.paymentStatus !== 'pending') return
+
+    let active = true
+    const refreshPaymentStatus = async () => {
+      try {
+        const order = await apiRequest<{ invoice: { paymentStatus: string } | null }>(`/orders/${savedOrder.id}`)
+        const paymentStatus = order.invoice?.paymentStatus
+        if (!active || paymentStatus !== 'paid') return
+        setSavedOrder((current) => current?.id === savedOrder.id
+          ? { ...current, invoice: { ...current.invoice, paymentStatus } }
+          : current)
+      } catch (error) {
+        if (active) console.warn('No fue posible actualizar el estado del pago.', error)
+      }
+    }
+
+    const refreshTimer = window.setInterval(() => void refreshPaymentStatus(), 10_000)
+    return () => {
+      active = false
+      window.clearInterval(refreshTimer)
+    }
+  }, [savedOrder, step])
 
   const steps: CheckoutStep[] = ['envio', 'pago', 'confirmacion']
   const stepLabel: Record<CheckoutStep, string> = { envio: 'Envío', pago: 'Pago', confirmacion: 'Listo' }
@@ -2428,20 +2479,20 @@ function CheckoutModal({
 
   return (
     <>
-      <div className="fixed inset-0 bg-black/70 z-40 backdrop-blur-sm" onClick={step !== 'confirmacion' ? onClose : undefined} />
+      <div className="fixed inset-0 bg-black/70 z-40 backdrop-blur-sm" onClick={!processing && step !== 'confirmacion' ? onClose : undefined} />
       <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
-        <div className="bg-white rounded-2xl w-full max-w-3xl max-h-[95vh] overflow-y-auto shadow-2xl flex flex-col modal-animate">
+        <div className="relative bg-white rounded-2xl w-full max-w-3xl max-h-[95vh] overflow-y-auto shadow-2xl flex flex-col modal-animate">
 
           {/* Header */}
           <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 sticky top-0 bg-white rounded-t-2xl z-10">
             <div className="flex items-center gap-3">
               {step !== 'confirmacion' && (
-                <button onClick={onClose} className="flex items-center justify-center w-9 h-9 rounded-full bg-gray-100 text-gray-700 hover:bg-red-50 hover:text-red-500 transition-all duration-200 flex-shrink-0" title="Cerrar">
+                <button onClick={onClose} disabled={processing} className="flex items-center justify-center w-9 h-9 rounded-full bg-gray-100 text-gray-700 hover:bg-red-50 hover:text-red-500 transition-all duration-200 flex-shrink-0 disabled:cursor-not-allowed disabled:opacity-50" title={processing ? 'Procesando pedido' : 'Cerrar'}>
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
                 </button>
               )}
               <h2 className="font-black text-[#1A1A1A] text-lg" style={{ fontFamily: 'Montserrat, sans-serif' }}>
-                {step === 'confirmacion' ? '¡Pedido confirmado!' : 'Finalizar compra'}
+                {processing ? 'Procesando pedido' : step === 'confirmacion' ? 'Pedido registrado' : 'Finalizar compra'}
               </h2>
             </div>
             {/* Step indicator */}
@@ -2636,90 +2687,185 @@ function CheckoutModal({
               const iva = invoice.taxAmount
               const totalConIva = invoice.total
               const payLabel = `Efectivo · ${invoice.paymentPoint}`
+              const isPaymentSettled = ['paid', 'pagado', 'approved', 'completed'].includes(invoice.paymentStatus.trim().toLowerCase())
+              const paymentStatusLabel = isPaymentSettled ? 'Pago confirmado' : 'Pago pendiente'
 
-              const handleDownload = () => {
+              const handleDownload = async () => {
                 try {
+                  const logoData = await new Promise<string>((resolve, reject) => {
+                    const image = new Image()
+                    image.onload = () => {
+                      const canvas = document.createElement('canvas')
+                      canvas.width = image.naturalWidth
+                      canvas.height = image.naturalHeight
+                      const context = canvas.getContext('2d')
+                      if (!context) {
+                        reject(new Error('No fue posible preparar el logo de la factura.'))
+                        return
+                      }
+                      context.fillStyle = '#fff'
+                      context.fillRect(0, 0, canvas.width, canvas.height)
+                      context.drawImage(image, 0, 0)
+                      resolve(canvas.toDataURL('image/jpeg', 0.92))
+                    }
+                    image.onerror = () => reject(new Error('No fue posible cargar el logo de la factura.'))
+                    image.src = logoImg
+                  })
                   const pdf = new jsPDF({ unit: 'mm', format: 'a4' })
                   const pageWidth = pdf.internal.pageSize.getWidth()
-                  const margin = 16
-                  let y = 20
+                  const pageHeight = pdf.internal.pageSize.getHeight()
+                  const margin = 14
+                  const contentWidth = pageWidth - margin * 2
+                  let y = 0
                   const formatCop = (amount: number) => `$${amount.toLocaleString('es-CO')} COP`
+                  const drawTableHeader = (top: number) => {
+                    pdf.setFillColor(13, 92, 58)
+                    pdf.roundedRect(margin, top, contentWidth, 10, 2, 2, 'F')
+                    pdf.setTextColor(255, 255, 255)
+                    pdf.setFont('helvetica', 'bold')
+                    pdf.setFontSize(8)
+                    pdf.text('PRODUCTO', margin + 4, top + 6.5)
+                    pdf.text('CANT.', margin + 97, top + 6.5, { align: 'center' })
+                    pdf.text('PRECIO UNITARIO', margin + 143, top + 6.5, { align: 'right' })
+                    pdf.text('TOTAL', pageWidth - margin - 3, top + 6.5, { align: 'right' })
+                  }
+                  const startContinuationPage = () => {
+                    pdf.addPage()
+                    pdf.setFillColor(13, 92, 58)
+                    pdf.rect(0, 0, pageWidth, 16, 'F')
+                    pdf.setTextColor(255, 255, 255)
+                    pdf.setFont('helvetica', 'bold')
+                    pdf.setFontSize(9)
+                    pdf.text(`FACTURA ${invoice.number} · CONTINUACIÓN`, margin, 10)
+                    y = 22
+                    drawTableHeader(y)
+                    y += 14
+                  }
 
                   pdf.setFillColor(13, 92, 58)
-                  pdf.rect(0, 0, pageWidth, 38, 'F')
+                  pdf.rect(0, 0, pageWidth, 46, 'F')
+                  pdf.setFillColor(255, 255, 255)
+                  pdf.roundedRect(margin, 8, 31, 30, 4, 4, 'F')
+                  pdf.addImage(logoData, 'JPEG', margin + 2, 10, 27, 26)
                   pdf.setTextColor(255, 255, 255)
                   pdf.setFont('helvetica', 'bold')
-                  pdf.setFontSize(18)
-                  pdf.text('BS BIKE STORE', margin, y)
-                  pdf.setFontSize(10)
+                  pdf.setFontSize(16)
+                  pdf.text('BS BIKE STORE', margin + 37, 21)
+                  pdf.setFontSize(8)
                   pdf.setFont('helvetica', 'normal')
-                  pdf.text('NIT: 900.123.456-7', margin, y + 7)
-                  pdf.text('FACTURA DE VENTA', pageWidth - margin, y, { align: 'right' })
+                  pdf.text('NIT: 900.123.456-7', margin + 37, 28)
+                  pdf.text('COMPROBANTE DE COMPRA', margin + 37, 35)
                   pdf.setFont('helvetica', 'bold')
-                  pdf.text(invoice.number, pageWidth - margin, y + 7, { align: 'right' })
-                  pdf.setFont('helvetica', 'normal')
-                  pdf.text(invoiceDate, pageWidth - margin, y + 14, { align: 'right' })
-                  pdf.setTextColor(26, 26, 26)
-                  y = 50
-
-                  pdf.setFont('helvetica', 'bold')
-                  pdf.setFontSize(11)
-                  pdf.text('CLIENTE', margin, y)
-                  pdf.text('ENVÍO A', pageWidth / 2, y)
-                  pdf.setFont('helvetica', 'normal')
                   pdf.setFontSize(9)
-                  pdf.text(pdf.splitTextToSize(`${user.name}\n${user.email}${form.telefono ? `\n${form.telefono}` : ''}`, 80), margin, y + 6)
-                  pdf.text(pdf.splitTextToSize(`${form.direccion}\n${form.ciudad}${form.departamento ? `, ${form.departamento}` : ''}\nEntrega: 3-7 días hábiles`, 80), pageWidth / 2, y + 6)
-                  y += 30
+                  pdf.text('FACTURA DE VENTA', pageWidth - margin, 15, { align: 'right' })
+                  pdf.setFont('helvetica', 'bold')
+                  pdf.setFontSize(13)
+                  pdf.text(invoice.number, pageWidth - margin, 24, { align: 'right' })
+                  pdf.setFont('helvetica', 'normal')
+                  pdf.setFontSize(8)
+                  pdf.text(invoiceDate, pageWidth - margin, 32, { align: 'right' })
 
-                  pdf.setFillColor(244, 244, 245)
-                  pdf.rect(margin, y, pageWidth - margin * 2, 9, 'F')
+                  const cardGap = 6
+                  const cardWidth = (contentWidth - cardGap) / 2
+                  const cardTop = 55
+                  const cardHeight = 34
+                  const cardTextWidth = cardWidth - 8
+                  pdf.setFillColor(248, 250, 249)
+                  pdf.setDrawColor(226, 232, 230)
+                  pdf.roundedRect(margin, cardTop, cardWidth, cardHeight, 3, 3, 'FD')
+                  pdf.roundedRect(margin + cardWidth + cardGap, cardTop, cardWidth, cardHeight, 3, 3, 'FD')
+                  pdf.setTextColor(13, 92, 58)
                   pdf.setFont('helvetica', 'bold')
                   pdf.setFontSize(8)
-                  pdf.text('PRODUCTO', margin + 2, y + 6)
-                  pdf.text('CANT.', 126, y + 6, { align: 'center' })
-                  pdf.text('PRECIO UNITARIO', 157, y + 6, { align: 'right' })
-                  pdf.text('SUBTOTAL', pageWidth - margin - 2, y + 6, { align: 'right' })
-                  y += 9
-
+                  pdf.text('FACTURAR A', margin + 4, cardTop + 7)
+                  pdf.text('DIRECCIÓN DE ENTREGA', margin + cardWidth + cardGap + 4, cardTop + 7)
                   pdf.setFont('helvetica', 'normal')
-                  savedOrder.items.forEach((item) => {
-                    const nameLines = pdf.splitTextToSize(item.name, 76)
-                    const rowHeight = Math.max(9, nameLines.length * 4.5 + 4)
-                    if (y + rowHeight > 245) {
-                      pdf.addPage()
-                      y = 20
+                  pdf.setTextColor(55, 65, 65)
+                  pdf.setFontSize(8)
+                  const customerLines = [user.name, user.email, form.telefono].filter(Boolean).join('\n')
+                  const shippingLines = [
+                    form.direccion,
+                    `${form.ciudad}${form.departamento ? `, ${form.departamento}` : ''}`,
+                    'Entrega estimada: 3-7 días hábiles',
+                  ].filter(Boolean).join('\n')
+                  pdf.text(pdf.splitTextToSize(customerLines, cardTextWidth).slice(0, 4), margin + 4, cardTop + 13)
+                  pdf.text(pdf.splitTextToSize(shippingLines, cardTextWidth).slice(0, 4), margin + cardWidth + cardGap + 4, cardTop + 13)
+
+                  const statusTop = 95
+                  pdf.setFillColor(isPaymentSettled ? 236 : 255, isPaymentSettled ? 253 : 247, isPaymentSettled ? 245 : 237)
+                  pdf.roundedRect(margin, statusTop, contentWidth, 17, 3, 3, 'F')
+                  pdf.setTextColor(isPaymentSettled ? 6 : 146, isPaymentSettled ? 95 : 64, isPaymentSettled ? 70 : 14)
+                  pdf.setFont('helvetica', 'bold')
+                  pdf.setFontSize(8)
+                  pdf.text(`PEDIDO #${savedOrder.id}`, margin + 4, statusTop + 7)
+                  pdf.text(paymentStatusLabel.toUpperCase(), pageWidth - margin - 4, statusTop + 7, { align: 'right' })
+                  pdf.setTextColor(71, 85, 82)
+                  pdf.setFont('helvetica', 'normal')
+                  pdf.setFontSize(7.5)
+                  pdf.text(`Pago: ${payLabel}`, margin + 4, statusTop + 13)
+
+                  y = 119
+                  drawTableHeader(y)
+                  y += 12
+                  pdf.setFont('helvetica', 'normal')
+                  pdf.setFontSize(8)
+                  savedOrder.items.forEach((item, index) => {
+                    const nameLines = pdf.splitTextToSize(item.name, 78)
+                    const rowHeight = Math.max(10, nameLines.length * 4 + 5)
+                    if (y + rowHeight > pageHeight - 38) {
+                      startContinuationPage()
                     }
-                    pdf.setDrawColor(225, 228, 230)
+                    if (index % 2 === 1) {
+                      pdf.setFillColor(248, 250, 249)
+                      pdf.rect(margin, y, contentWidth, rowHeight, 'F')
+                    }
+                    pdf.setDrawColor(229, 233, 231)
+                    pdf.setTextColor(35, 44, 41)
                     pdf.line(margin, y + rowHeight, pageWidth - margin, y + rowHeight)
-                    pdf.text(nameLines, margin + 2, y + 6)
-                    pdf.text(String(item.quantity), 126, y + 6, { align: 'center' })
-                    pdf.text(formatCop(item.unitPrice), 157, y + 6, { align: 'right' })
-                    pdf.text(formatCop(item.unitPrice * item.quantity), pageWidth - margin - 2, y + 6, { align: 'right' })
+                    pdf.text(nameLines, margin + 4, y + 6)
+                    pdf.text(String(item.quantity), margin + 97, y + 6, { align: 'center' })
+                    pdf.text(formatCop(item.unitPrice), margin + 143, y + 6, { align: 'right' })
+                    pdf.text(formatCop(item.unitPrice * item.quantity), pageWidth - margin - 3, y + 6, { align: 'right' })
                     y += rowHeight
                   })
 
-                  if (y > 245) {
-                    pdf.addPage()
-                    y = 20
+                  if (y + 38 > pageHeight - 18) {
+                    startContinuationPage()
                   }
-                  y += 10
-                  pdf.setFontSize(9)
-                  pdf.text(`Subtotal: ${formatCop(subtotal)}`, pageWidth - margin, y, { align: 'right' })
                   y += 7
-                  pdf.text(`IVA 19%: ${formatCop(iva)}`, pageWidth - margin, y, { align: 'right' })
-                  y += 8
-                  pdf.setFont('helvetica', 'bold')
-                  pdf.setFontSize(12)
-                  pdf.setTextColor(13, 92, 58)
-                  pdf.text(`TOTAL: ${formatCop(totalConIva)}`, pageWidth - margin, y, { align: 'right' })
-                  y += 8
+                  const totalsWidth = 88
+                  const totalsHeight = 31
+                  const totalsX = pageWidth - margin - totalsWidth
+                  pdf.setFillColor(244, 247, 245)
+                  pdf.roundedRect(totalsX, y, totalsWidth, totalsHeight, 3, 3, 'F')
                   pdf.setFont('helvetica', 'normal')
-                  pdf.setFontSize(9)
-                  pdf.setTextColor(80, 80, 80)
-                  pdf.text(`Pedido confirmado · Pago: ${payLabel} · pendiente de pago`, margin, y)
                   pdf.setFontSize(8)
-                  pdf.text('Comprobante de compra. Consérvalo para trámites de garantía o devolución.', margin, 282)
+                  pdf.setTextColor(75, 85, 82)
+                  pdf.text('Subtotal', totalsX + 4, y + 7)
+                  pdf.text(formatCop(subtotal), pageWidth - margin - 4, y + 7, { align: 'right' })
+                  pdf.text(`IVA ${invoice.taxRate}%`, totalsX + 4, y + 14)
+                  pdf.text(formatCop(iva), pageWidth - margin - 4, y + 14, { align: 'right' })
+                  pdf.setDrawColor(210, 218, 214)
+                  pdf.line(totalsX + 4, y + 18, pageWidth - margin - 4, y + 18)
+                  pdf.setFont('helvetica', 'bold')
+                  pdf.setFontSize(10)
+                  pdf.setTextColor(13, 92, 58)
+                  pdf.text('TOTAL', totalsX + 4, y + 26)
+                  pdf.text(formatCop(totalConIva), pageWidth - margin - 4, y + 26, { align: 'right' })
+
+                  const pageCount = pdf.getNumberOfPages()
+                  for (let page = 1; page <= pageCount; page += 1) {
+                    pdf.setPage(page)
+                    pdf.setDrawColor(226, 232, 230)
+                    pdf.line(margin, pageHeight - 12, pageWidth - margin, pageHeight - 12)
+                    pdf.setFont('helvetica', 'normal')
+                    pdf.setFontSize(7)
+                    pdf.setTextColor(120, 130, 126)
+                    pdf.text('BS Bike Store · Comprobante de pedido', margin, pageHeight - 7)
+                    pdf.text(`Página ${page} de ${pageCount}`, pageWidth - margin, pageHeight - 7, { align: 'right' })
+                  }
+
+                  pdf.setProperties({ title: `Factura ${invoice.number}`, subject: `Pedido ${savedOrder.id}`, author: 'BS Bike Store' })
                   pdf.save(`Factura-${invoice.number}.pdf`)
                 } catch (error) {
                   window.alert(error instanceof Error ? error.message : 'No fue posible descargar la factura PDF.')
@@ -2734,26 +2880,26 @@ function CheckoutModal({
                       <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
                     </div>
                     <div>
-                      <h3 className="text-xl font-black text-[#1A1A1A]" style={{fontFamily:'Montserrat,sans-serif'}}>¡Compra confirmada!</h3>
-                      <p className="text-gray-500 text-sm">Gracias, {user.name.split(' ')[0]}. Tu pedido está confirmado y en preparación. El pago en efectivo queda pendiente hasta recibirlo.</p>
+                      <h3 className="text-xl font-black text-[#1A1A1A]" style={{fontFamily:'Montserrat,sans-serif'}}>¡Pedido confirmado!</h3>
+                      <p className="text-gray-500 text-sm">Gracias, {user.name.split(' ')[0]}. Tu pedido está confirmado y en preparación. {isPaymentSettled ? 'El pago fue confirmado.' : 'El pago en efectivo quedará pendiente hasta que lo recibamos.'}</p>
                     </div>
                   </div>
 
                   {/* Invoice */}
-                  <div id="factura-bs" className="border border-gray-200 rounded-2xl overflow-hidden text-sm">
+                  <div id="factura-bs" className="overflow-hidden rounded-2xl border border-gray-200 bg-white text-sm shadow-lg">
                     {/* Invoice header */}
-                    <div className="invoice-header bg-[#0D5C3A] text-white px-5 py-4 flex items-center justify-between">
+                    <div className="invoice-header flex items-center justify-between gap-4 bg-gradient-to-r from-[#0D5C3A] to-[#176b49] px-5 py-5 text-white">
                       <div className="flex items-center gap-3">
-                        <BSLogo size={36} dark />
+                        <BSLogo size={44} dark />
                         <div>
-                          <div className="font-black text-base" style={{fontFamily:'Montserrat,sans-serif'}}>BS BIKE STORE</div>
-                          <div className="text-green-200 text-[10px] tracking-wide">NIT: 900.123.456-7</div>
+                          <div className="font-black text-base tracking-wide" style={{fontFamily:'Montserrat,sans-serif'}}>BS BIKE STORE</div>
+                          <div className="text-green-100 text-[10px] tracking-wide">NIT: 900.123.456-7 · Comprobante de compra</div>
                         </div>
                       </div>
-                      <div className="text-right">
-                        <div className="text-[10px] text-green-200 uppercase tracking-wider">Factura de Venta</div>
+                      <div className="shrink-0 text-right">
+                        <div className="text-[10px] uppercase tracking-wider text-green-100">Factura de venta</div>
                         <div className="font-black text-lg tracking-wider">{invoice.number}</div>
-                        <div className="text-[10px] text-green-200">{invoiceDate}</div>
+                        <div className="text-[10px] text-green-100">{invoiceDate}</div>
                       </div>
                     </div>
 
@@ -2773,8 +2919,18 @@ function CheckoutModal({
                       </div>
                     </div>
 
+                    <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3 ${isPaymentSettled ? 'border-emerald-100 bg-emerald-50' : 'border-amber-100 bg-amber-50'}`}>
+                      <div>
+                        <div className={`text-[10px] font-black uppercase tracking-widest ${isPaymentSettled ? 'text-emerald-800' : 'text-amber-800'}`}>Estado del pedido</div>
+                        <div className={`text-xs ${isPaymentSettled ? 'text-emerald-900' : 'text-amber-900'}`}>Pedido #{savedOrder.id} · {payLabel}</div>
+                      </div>
+                      <span className={`rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-wider ${isPaymentSettled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                        {paymentStatusLabel}
+                      </span>
+                    </div>
+
                     {/* Items table */}
-                    <div className="px-5 py-3 bg-white">
+                    <div className="overflow-x-auto bg-white px-5 py-3">
                       <table className="w-full text-xs">
                         <thead>
                           <tr className="border-b border-gray-200">
@@ -2813,13 +2969,13 @@ function CheckoutModal({
                       </div>
                       <div className="flex justify-between text-gray-500 text-[11px] pt-1">
                         <span>Método de pago</span>
-                        <span className="font-semibold">{payLabel} · pendiente de pago</span>
+                        <span className="font-semibold">{payLabel} · {paymentStatusLabel.toLowerCase()}</span>
                       </div>
                     </div>
 
                     {/* Footer note */}
                     <div className="px-5 py-3 bg-white text-[10px] text-gray-400 border-t border-gray-100">
-                      Esta factura es un comprobante de tu compra en BS Bike Store. Consérvala para cualquier trámite de garantía o devolución.
+                      Este comprobante registra tu pedido en BS Bike Store. Consérvalo para cualquier trámite de garantía o devolución. {isPaymentSettled ? 'El pago fue confirmado por un administrador.' : 'El pago en efectivo sigue pendiente hasta recibirlo.'}
                     </div>
                   </div>
 
@@ -2857,6 +3013,20 @@ function CheckoutModal({
               </div>
             )}
           </div>
+
+          {processing && (
+            <div className="absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-white/95 p-6 text-center backdrop-blur-sm" role="status" aria-live="polite">
+              <div className="flex max-w-sm flex-col items-center">
+                <div className="relative mb-6 flex h-32 w-32 items-center justify-center">
+                  <span className={`absolute inset-0 rounded-full border-[3px] border-emerald-100 border-t-[#0D5C3A] ${prefersReducedMotion ? '' : 'payment-processing-ring'}`} aria-hidden="true" />
+                  <BSLogo size={82} dark />
+                </div>
+                <p className="mb-2 text-[11px] font-black uppercase tracking-[0.2em] text-[#0D5C3A]">Bike Store · Compra segura</p>
+                <h3 className="text-xl font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Registrando tu pedido</h3>
+                <p className="mt-2 max-w-xs text-sm leading-relaxed text-gray-500">Estamos guardando los productos y preparando tu comprobante. El pago en efectivo quedará pendiente hasta realizarlo.</p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </>
@@ -2917,6 +3087,9 @@ function MyOrdersModal({ onClose }: { onClose: () => void }) {
                   </div>
                   <span className="rounded-full bg-[#0D5C3A]/10 text-[#0D5C3A] px-3 py-1 text-xs font-bold">{statusLabels[order.status] ?? order.status}</span>
                 </div>
+                <p className={`mt-2 text-xs font-bold ${order.paymentStatus === 'paid' ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {order.paymentStatus === 'paid' ? 'Pago confirmado' : 'Pago pendiente'}
+                </p>
                 <ul className="my-3 space-y-1 text-sm text-gray-600">
                   {order.items.map((item, index) => (
                     <li key={`${item.productId ?? 'item'}-${index}`} className="flex justify-between gap-3">
@@ -2939,14 +3112,16 @@ function AuthModal({
   onClose,
   onLogin,
   onOpenLegal,
+  resetToken,
+  onPasswordResetComplete,
 }: {
   onClose: () => void
   onLogin: (user: AuthUser) => void
   onOpenLegal: (section: 'terminos' | 'privacidad') => void
+  resetToken?: string
+  onPasswordResetComplete: () => void
 }) {
-  const [tab, setTab] = useState<'login' | 'register'>('login')
-  const [authView, setAuthView] = useState<'login' | 'register' | 'forgot' | 'forgot-sent'>('login')
-  const [role, setRole] = useState<'client' | 'admin'>('client')
+  const [authView, setAuthView] = useState<'login' | 'register' | 'forgot' | 'forgot-sent' | 'reset' | 'reset-done'>(resetToken ? 'reset' : 'login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
@@ -2954,6 +3129,8 @@ function AuthModal({
   const [confirmPwd, setConfirmPwd] = useState('')
   const [termsAccepted, setTermsAccepted] = useState(false)
   const [forgotEmail, setForgotEmail] = useState('')
+  const [resetPassword, setResetPassword] = useState('')
+  const [confirmResetPassword, setConfirmResetPassword] = useState('')
   const [error, setError] = useState('')
   const [shake, setShake] = useState(false)
   const [showPwd, setShowPwd] = useState(false)
@@ -2976,9 +3153,9 @@ function AuthModal({
         method: 'POST',
         body: { email: email.trim(), password },
       })
-      if (session.user.role !== role) {
+      if (session.user.role !== 'client') {
         await apiRequest<void>('/auth/logout', { method: 'POST' })
-        throw new Error(role === 'admin' ? 'Esta cuenta no tiene permisos de administrador.' : 'Usa el acceso de administrador para esta cuenta.')
+        throw new Error('Esta cuenta debe ingresar desde el acceso de administrador del pie de página.')
       }
       onLogin(session.user)
     } catch (err) {
@@ -3021,6 +3198,51 @@ function AuthModal({
     }
   }
 
+  const handleForgotPassword = async () => {
+    setError('')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim())) return fail('Ingresa un correo válido.')
+    setSubmitting(true)
+    try {
+      await apiRequest<{ message: string }>('/auth/forgot-password', {
+        method: 'POST',
+        body: { email: forgotEmail.trim() },
+      })
+      setAuthView('forgot-sent')
+    } catch (err) {
+      fail(err instanceof Error ? err.message : 'No fue posible procesar la solicitud. Intenta más tarde.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleResetPassword = async () => {
+    setError('')
+    const passwordBytes = new TextEncoder().encode(resetPassword).length
+    if (resetPassword.length < 12 || resetPassword.length > 72 || passwordBytes > 72
+      || !/[a-z]/.test(resetPassword) || !/[A-Z]/.test(resetPassword)
+      || !/\d/.test(resetPassword) || !/[^A-Za-z0-9]/.test(resetPassword)) {
+      return fail('Usa al menos 12 caracteres, incluyendo mayúsculas, minúsculas, un número y un símbolo.')
+    }
+    if (resetPassword !== confirmResetPassword) return fail('Las contraseñas no coinciden.')
+    if (!resetToken) return fail('El enlace no es válido o ha expirado.')
+
+    setSubmitting(true)
+    try {
+      await apiRequest<{ message: string }>('/auth/reset-password', {
+        method: 'POST',
+        body: { token: resetToken, password: resetPassword },
+      })
+      setAuthView('reset-done')
+      setResetPassword('')
+      setConfirmResetPassword('')
+      onPasswordResetComplete()
+    } catch (err) {
+      fail(err instanceof Error ? err.message : 'No fue posible restablecer la contraseña.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   const inputCls = 'w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D5C3A]/30 focus:border-[#0D5C3A] transition-all'
   const registerInputCls = (field: string) => `${inputCls} ${fieldErrors[field] ? 'border-red-500 focus:border-red-500 focus:ring-red-200' : ''}`
   const clearRegisterError = (field: string) => {
@@ -3054,21 +3276,15 @@ function AuthModal({
               <BSLogo size={64} />
             </div>
 
-            {/* Header tabs — hidden during forgot password flow */}
+            {/* Show one auth heading; registration is opened from the link below the login form. */}
             {(authView === 'login' || authView === 'register') && (
-              <div className="flex border-b border-gray-200 mb-5">
-                {(['login', 'register'] as const).map((t) => (
-                  <button
-                    key={t}
-                    onClick={() => { setTab(t); setAuthView(t); setError('') }}
-                    className={`flex-1 pb-3 text-sm font-black uppercase tracking-widest transition-colors ${
-                      tab === t ? 'text-[#0D5C3A] border-b-2 border-[#0D5C3A]' : 'text-gray-400 hover:text-[#1A1A1A]'
-                    }`}
-                    style={{ fontFamily: 'Montserrat, sans-serif' }}
-                  >
-                    {t === 'login' ? 'Iniciar Sesión' : 'Registrarse'}
-                  </button>
-                ))}
+              <div className="border-b border-gray-200 mb-5">
+                <h2
+                  className="pb-3 text-center text-sm font-black uppercase tracking-widest text-[#0D5C3A]"
+                  style={{ fontFamily: 'Montserrat, sans-serif' }}
+                >
+                  {authView === 'login' ? 'Iniciar Sesión' : 'Registrarse'}
+                </h2>
               </div>
             )}
 
@@ -3084,17 +3300,15 @@ function AuthModal({
                 <p className="text-[11px] text-gray-500 leading-relaxed">Ingresa tu correo y te enviaremos las instrucciones. Revisa también tu carpeta de spam.</p>
                 <div>
                   <label className="block text-[10px] font-bold text-gray-400 mb-1 uppercase tracking-wider">Correo electrónico</label>
-                  <input className={inputCls} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="tu@correo.com" onKeyDown={(e) => e.key === 'Enter' && forgotEmail.includes('@') && setAuthView('forgot-sent')} />
+                  <input className={inputCls} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="tu@correo.com" onKeyDown={(e) => e.key === 'Enter' && void handleForgotPassword()} />
                 </div>
                 {error && <p className="text-[11px] text-red-500 font-semibold">{error}</p>}
                 <button
-                  onClick={() => {
-                    if (!forgotEmail.includes('@')) return setError('Ingresa un correo válido')
-                    setAuthView('forgot-sent')
-                  }}
-                  className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-bold py-2 rounded-xl text-sm transition-all duration-200"
+                  onClick={() => void handleForgotPassword()}
+                  disabled={submitting}
+                  className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-bold py-2 rounded-xl text-sm transition-all duration-200 disabled:opacity-60"
                 >
-                  Enviar instrucciones
+                  {submitting ? 'Enviando…' : 'Enviar instrucciones'}
                 </button>
               </div>
             )}
@@ -3107,8 +3321,8 @@ function AuthModal({
                   </svg>
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>¡Correo enviado!</h3>
-                  <p className="text-[11px] text-gray-500 mt-0.5">Revisa <strong>{forgotEmail}</strong></p>
+                  <h3 className="text-sm font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Solicitud recibida</h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">Si el correo está asociado a una cuenta activa, recibirás instrucciones para restablecer la contraseña.</p>
                 </div>
                 <div className="bg-[#0D5C3A]/5 rounded-xl p-3 text-left space-y-1.5">
                   {['Abre el correo de BS Bike Store','Haz clic en el enlace para restablecer','Crea tu nueva contraseña','Inicia sesión normalmente'].map((s,i) => (
@@ -3118,39 +3332,51 @@ function AuthModal({
                     </div>
                   ))}
                 </div>
-                <button onClick={() => { setAuthView('login'); setTab('login'); setForgotEmail(''); setError('') }}
+                <button onClick={() => { setAuthView('login'); setForgotEmail(''); setError('') }}
                   className="w-full border border-[#0D5C3A] text-[#0D5C3A] font-bold py-2 rounded-xl text-sm transition-all hover:bg-[#0D5C3A] hover:text-white">
                   Volver al inicio de sesión
                 </button>
               </div>
             )}
 
-            {(authView === 'login' || authView === 'register') && tab === 'login' ? (
+            {authView === 'reset' && (
               <div className="space-y-4">
-                {/* Role selector */}
-                <div className="flex gap-2 p-1 bg-[#F4F4F5] rounded-xl">
-                  {(['client', 'admin'] as const).map((r) => (
-                    <button
-                      key={r}
-                      onClick={() => { setRole(r); setError('') }}
-                      className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all ${
-                        role === r ? 'bg-white shadow text-[#0D5C3A]' : 'text-gray-500 hover:text-[#1A1A1A]'
-                      }`}
-                    >
-                      {r === 'client' ? '🛒 Cliente' : '⚙️ Administrador'}
-                    </button>
-                  ))}
+                <h3 className="text-sm font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Crea una nueva contraseña</h3>
+                <p className="text-[11px] text-gray-500">Debe tener al menos 12 caracteres e incluir mayúsculas, minúsculas, un número y un símbolo.</p>
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Nueva contraseña</label>
+                  <input className={inputCls} type="password" autoComplete="new-password" minLength={12} maxLength={72} required value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} />
                 </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Confirmar contraseña</label>
+                  <input className={inputCls} type="password" autoComplete="new-password" minLength={12} maxLength={72} required value={confirmResetPassword} onChange={(event) => setConfirmResetPassword(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void handleResetPassword()} />
+                </div>
+                {error && <p className="text-xs text-red-500 font-semibold">{error}</p>}
+                <button onClick={() => void handleResetPassword()} disabled={submitting} className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-black py-3 rounded-xl text-sm transition-colors disabled:opacity-60">
+                  {submitting ? 'Actualizando…' : 'Actualizar contraseña'}
+                </button>
+              </div>
+            )}
 
+            {authView === 'reset-done' && (
+              <div className="space-y-3 text-center">
+                <h3 className="text-sm font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Contraseña actualizada</h3>
+                <p className="text-[11px] text-gray-500">Tu contraseña se cambió correctamente. Inicia sesión con la nueva contraseña.</p>
+                <button onClick={() => { setAuthView('login'); setError('') }} className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-bold py-2 rounded-xl text-sm transition-colors">
+                  Ir a iniciar sesión
+                </button>
+              </div>
+            )}
+
+            {authView === 'login' ? (
+              <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Correo electrónico</label>
                   <input className={inputCls} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="tu@correo.com" onKeyDown={(e) => e.key === 'Enter' && handleLogin()} />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">
-                    {role === 'admin' ? 'Contraseña de administrador' : 'Contraseña'}
-                  </label>
+                  <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Contraseña</label>
                   <div className="relative">
                     <input className={inputCls + ' pr-10'} type={showPwd ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" onKeyDown={(e) => e.key === 'Enter' && handleLogin()} />
                     <button type="button" onClick={() => setShowPwd(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#0D5C3A] transition-colors" tabIndex={-1}>
@@ -3160,15 +3386,13 @@ function AuthModal({
                       }
                     </button>
                   </div>
-                  {role === 'client' && (
-                    <button
-                      type="button"
-                      onClick={() => { setAuthView('forgot'); setError(''); setForgotEmail(email) }}
-                      className="text-[10px] text-[#0D5C3A] font-semibold hover:underline mt-1 block text-right w-full"
-                    >
-                      ¿Olvidaste tu contraseña?
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => { setAuthView('forgot'); setError(''); setForgotEmail(email) }}
+                    className="text-[10px] text-[#0D5C3A] font-semibold hover:underline mt-1 block text-right w-full"
+                  >
+                    ¿Olvidaste tu contraseña?
+                  </button>
                 </div>
 
                 {error && <p className="text-xs text-red-500 font-semibold">{error}</p>}
@@ -3177,20 +3401,16 @@ function AuthModal({
                   Ingresar
                 </button>
 
-                {role === 'client' && (
-                  <p className="text-center text-xs text-gray-400">
-                    ¿No tienes cuenta?{' '}
-                    <button onClick={() => { setTab('register'); setAuthView('register'); setError('') }} className="text-[#0D5C3A] font-bold hover:underline">
-                      Regístrate aquí
-                    </button>
-                  </p>
-                )}
+                <p className="text-center text-xs text-gray-400">
+                  ¿No tienes cuenta?{' '}
+                  <button onClick={() => { setAuthView('register'); setError(''); setFieldErrors({}) }} className="text-[#0D5C3A] font-bold hover:underline">
+                    Regístrate aquí
+                  </button>
+                </p>
 
-                {role === 'client' && (
-                  <p className="text-[10px] text-gray-300 text-center pt-1">Demo: cliente@mail.com / cliente123</p>
-                )}
+                <p className="text-[10px] text-gray-300 text-center pt-1">Demo: cliente@mail.com / cliente123</p>
               </div>
-            ) : (
+            ) : authView === 'register' ? (
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Nombre completo</label>
@@ -3252,12 +3472,12 @@ function AuthModal({
                 </button>
                 <p className="text-center text-xs text-gray-400">
                   ¿Ya tienes cuenta?{' '}
-                  <button onClick={() => { setTab('login'); setAuthView('login'); setError('') }} className="text-[#0D5C3A] font-bold hover:underline">
+                  <button onClick={() => { setAuthView('login'); setError('') }} className="text-[#0D5C3A] font-bold hover:underline">
                     Inicia sesión
                   </button>
                 </p>
               </div>
-            )}
+            ) : null}
           </div>
         </div>
       </div>
@@ -3420,8 +3640,8 @@ function AdminLoginPage({ onSuccess, onBack }: { onSuccess: (user: AuthUser) => 
 
 // ─── Admin Panel ──────────────────────────────────────────────────────────────
 
-type AdminSection = 'dashboard' | 'productos' | 'ofertas' | 'inventario' | 'usuarios' | 'clientes' | 'reportes' | 'pedidos' | 'resenas' | 'taller' | 'chats'
-type DashboardOrdersFilter = 'todos' | 'por-atender' | 'pendiente' | 'en_proceso' | 'entregado'
+type AdminSection = 'dashboard' | 'productos' | 'ofertas' | 'inventario' | 'usuarios' | 'clientes' | 'reportes' | 'pedidos' | 'taller' | 'chats'
+type DashboardOrdersFilter = 'todos' | 'por-atender' | 'pendiente' | 'por-entregar' | 'en_proceso' | 'entregado'
 type DashboardActiveFilter = 'all' | 'active'
 type InventoryStockFilter = 'all' | 'critical' | 'empty'
 type DashboardSalesFilter = 'all' | 'delivered'
@@ -3494,7 +3714,7 @@ function getDashboardSalesFilter(search: string): DashboardSalesFilter {
 function getDashboardOrdersFilter(search: string): DashboardOrdersFilter {
   const filter = new URLSearchParams(search).get('filter')
   return filter === 'pending' || filter === 'por-atender' ? 'por-atender'
-    : filter === 'pendiente' || filter === 'en_proceso' || filter === 'entregado' ? filter
+    : filter === 'pendiente' || filter === 'por-entregar' || filter === 'en_proceso' || filter === 'entregado' ? filter
       : 'todos'
 }
 
@@ -3513,6 +3733,7 @@ const MOCK_ORDERS = [
 
 interface AdminProduct {
   id: number; name: string; category: string; price: number; stock: number; img: string; active: boolean; specs: ProductSpec[]
+  offerId: number | null; offerTitle: string | null; offerIsCurrent: boolean
 }
 interface AdminUser {
   id: number; name: string; email: string; role: 'admin'; createdAt: string; active: boolean
@@ -3523,13 +3744,9 @@ interface AdminClient {
 interface AdminOffer {
   id: number; title: string; discount: number; code: string; validFrom: string; validUntil: string | null; productIds: number[]; active: boolean
 }
-interface AdminReview {
-  id: number; productId: number; productName: string; rating: number; comment: string
-  approved: boolean; createdAt: string; author: string
-}
-
 const INIT_ADMIN_PRODUCTS: AdminProduct[] = ALL_PRODUCTS.map((p) => ({
   id: p.id, name: p.name, category: p.category, price: p.price, stock: p.stock, img: p.img, active: true, specs: p.specs,
+  offerId: null, offerTitle: null, offerIsCurrent: false,
 }))
 
 const INIT_CLIENTS: AdminClient[] = [
@@ -3680,12 +3897,16 @@ function AdminPanel({
           img: item.img || localById.get(item.id)?.img || '',
           active: item.active,
           specs: Array.isArray(item.specs) ? item.specs : [],
+          offerId: item.offerId === null ? null : Number(item.offerId),
+          offerTitle: item.offerTitle ?? null,
+          offerIsCurrent: Boolean(item.offerIsCurrent),
         })))
       })
       .catch((error: unknown) => window.alert(error instanceof Error ? error.message : 'No fue posible cargar los productos de administración.'))
   }, [])
   const [showAddProduct, setShowAddProduct] = useState(false)
   const [savingProduct, setSavingProduct] = useState(false)
+  const [imagePreviewFailed, setImagePreviewFailed] = useState(false)
   const [editProduct, setEditProduct] = useState<AdminProduct | null>(null)
   const [newProduct, setNewProduct] = useState<{
     name: string
@@ -3742,6 +3963,16 @@ function AdminPanel({
 
   // Offers state
   const [offers, setOffers] = useState<AdminOffer[]>([])
+  const [offerToday, setOfferToday] = useState(() => new Date().toLocaleDateString('sv-SE'))
+  useEffect(() => {
+    const now = new Date()
+    const nextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+    const timeout = window.setTimeout(
+      () => setOfferToday(new Date().toLocaleDateString('sv-SE')),
+      nextDay.getTime() - now.getTime(),
+    )
+    return () => window.clearTimeout(timeout)
+  }, [offerToday])
   const [showAddOffer, setShowAddOffer] = useState(false)
   const [editingOffer, setEditingOffer] = useState<AdminOffer | null>(null)
   const [newOffer, setNewOffer] = useState({ title: '', discount: '', code: '', validFrom: '', validUntil: '', productIds: [] as number[] })
@@ -3757,6 +3988,7 @@ function AdminPanel({
   const [adminSectionKey, setAdminSectionKey] = useState(0)
   const [orders, setOrders] = useState<OrderRow[]>([])
   const [orderStatuses, setOrderStatuses] = useState<Record<string, string>>({})
+  const [paymentConfirmingOrderId, setPaymentConfirmingOrderId] = useState<string | null>(null)
   const [appointments, setAppointments] = useState<ServiceAppointment[]>([])
   const [adminChats, setAdminChats] = useState<AdminChatSession[]>([])
   const [adminChatMessages, setAdminChatMessages] = useState<AdminChatMessage[]>([])
@@ -3827,6 +4059,7 @@ function AdminPanel({
       customerName: string
       customerEmail: string
       invoiceNumber: string | null
+      paymentStatus: string | null
       product: string
     }[]>('/orders')
       .then((savedOrders) => {
@@ -3844,6 +4077,7 @@ function AdminPanel({
           city: order.city,
           payMethod: 'Efectivo',
           invoiceNumber: order.invoiceNumber ?? undefined,
+          paymentStatus: order.paymentStatus ?? 'pending',
         }))
         setOrders(rows)
         setOrderStatuses(Object.fromEntries(rows.map((order) => [order.id, order.status])))
@@ -3856,19 +4090,9 @@ function AdminPanel({
   const [quickSale, setQuickSale] = useState({ productId: '', qty: '1', buyerName: '', phone: '' })
 
   // Edit order
-  type OrderRow = typeof MOCK_ORDERS[0] & { invoiceNumber?: string }
+  type OrderRow = typeof MOCK_ORDERS[0] & { invoiceNumber?: string; paymentStatus?: string }
   const [editingOrder, setEditingOrder] = useState<OrderRow | null>(null)
   const [editOrderDraft, setEditOrderDraft] = useState<OrderRow | null>(null)
-  const [adminReviews, setAdminReviews] = useState<AdminReview[]>([])
-  useEffect(() => {
-    void Promise.all([
-      apiRequest<AdminReview[]>('/admin/reviews?approved=false'),
-      apiRequest<AdminReview[]>('/admin/reviews?approved=true'),
-    ])
-      .then(([pending, approved]) => setAdminReviews([...approved, ...pending]))
-      .catch((error: unknown) => window.alert(error instanceof Error ? error.message : 'No fue posible cargar las reseñas.'))
-  }, [])
-
   const navItems: { id: AdminSection; label: string; icon: React.ReactElement }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> },
     { id: 'taller', label: 'Citas de taller', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4L14 13l-3-3z"/></svg> },
@@ -3878,7 +4102,6 @@ function AdminPanel({
     { id: 'ofertas', label: 'Ofertas', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/><path d="m15 19-3-3 3-3"/></svg> },
     { id: 'usuarios', label: 'Usuarios', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><circle cx="12" cy="8" r="4"/><path d="M6 20v-2a6 6 0 0 1 12 0v2"/></svg> },
     { id: 'clientes', label: 'Clientes', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg> },
-    { id: 'resenas', label: 'Reseñas', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg> },
     { id: 'reportes', label: 'Reportes', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg> },
     { id: 'chats', label: 'Chats y alertas', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/></svg> },
   ]
@@ -3892,38 +4115,77 @@ function AdminPanel({
       return
     }
     const reader = new FileReader()
-    reader.onload = (ev) => setNewProduct((p) => ({ ...p, imgPreview: ev.target?.result as string }))
+    reader.onload = (ev) => {
+      setImagePreviewFailed(false)
+      setNewProduct((p) => ({ ...p, imgPreview: ev.target?.result as string }))
+    }
     reader.readAsDataURL(file)
   }
 
   const saveProduct = async () => {
-    const price = Number(newProduct.price)
-    const stock = Number(newProduct.stock || 0)
-    if (newProduct.name.trim().length < 2 || newProduct.name.trim().length > 180 || !Number.isInteger(price) || price <= 0 || !Number.isInteger(stock) || stock < 0) {
+    const name = newProduct.name.trim()
+    const category = newProduct.category.trim()
+    const price = Number(newProduct.price.trim())
+    const stock = newProduct.stock.trim() === '' ? 0 : Number(newProduct.stock.trim())
+    const maxDatabaseInteger = 4_294_967_295
+    if (name.length < 2 || name.length > 180 || !Number.isSafeInteger(price) || price <= 0 || price > maxDatabaseInteger
+      || !Number.isSafeInteger(stock) || stock < 0 || stock > maxDatabaseInteger) {
       window.alert('Ingresa un nombre, un precio entero mayor que cero y un inventario válido.')
       return
     }
-    const imageUrl = newProduct.imgPreview || getBikeCategoryImage(newProduct.category)
+    const imageUrl = newProduct.imgPreview.trim() || getBikeCategoryImage(category)
+    const isLocalImage = imageUrl.startsWith('/') && !imageUrl.startsWith('//')
+    const isDataImage = imageUrl.startsWith('data:image/')
+    let isHttpImage = false
+    try {
+      const url = new URL(imageUrl)
+      isHttpImage = /^https?:\/\//i.test(imageUrl) && Boolean(url.hostname)
+        && (url.protocol === 'http:' || url.protocol === 'https:')
+    } catch {
+      isHttpImage = false
+    }
+    if (!isLocalImage && !isDataImage && !isHttpImage) {
+      window.alert('Ingresa una URL de imagen válida que comience con http:// o https://.')
+      return
+    }
+    const specs: ProductSpec[] = []
+    const specLabels = new Set<string>()
+    for (const spec of newProduct.specs) {
+      const label = spec.label.trim()
+      const value = spec.value.trim()
+      if (!label && !value) continue
+      if (!label || !value) {
+        window.alert('Completa la propiedad y el valor de cada especificación.')
+        return
+      }
+      const normalizedLabel = label.toLocaleLowerCase('es')
+      if (specLabels.has(normalizedLabel)) {
+        window.alert(`La propiedad "${label}" está repetida. Usa nombres distintos.`)
+        return
+      }
+      specLabels.add(normalizedLabel)
+      specs.push({ label, value })
+    }
     const payload = {
-      name: newProduct.name.trim(),
-      category: newProduct.category,
+      name,
+      category,
       price,
       stock,
       imageUrl,
-      specs: newProduct.specs.filter((spec) => spec.label.trim() && spec.value.trim())
-        .map((spec) => ({ label: spec.label.trim(), value: spec.value.trim() })),
+      specs,
     }
+    const gallery = !imageUrl.startsWith('data:image/') && imageUrl.length <= 1000 ? [imageUrl] : []
     setSavingProduct(true)
     try {
       if (editProduct) {
         await apiRequest(`/products/${editProduct.id}`, { method: 'PATCH', body: payload })
         setAdminProducts((prev) => prev.map((product) => product.id === editProduct.id
-          ? { ...product, ...payload, img: newProduct.imgPreview || product.img }
+          ? { ...product, ...payload, img: imageUrl }
           : product))
       } else {
         const created = await apiRequest<{ id: number }>('/products', {
           method: 'POST',
-          body: { ...payload, description: '', gallery: [imageUrl], active: true },
+          body: { ...payload, description: '', gallery, active: true },
         })
         setAdminProducts((prev) => [...prev, {
           id: created.id,
@@ -3934,11 +4196,15 @@ function AdminPanel({
           img: payload.imageUrl,
           active: true,
           specs: payload.specs,
+          offerId: null,
+          offerTitle: null,
+          offerIsCurrent: false,
         }])
       }
       setShowAddProduct(false)
       setEditProduct(null)
       setNewProduct({ name: '', category: 'Todo Terreno', price: '', stock: '', imgPreview: '', specs: [] })
+      setImagePreviewFailed(false)
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'No fue posible guardar el producto.')
     } finally {
@@ -4003,8 +4269,35 @@ function AdminPanel({
     }
   }
 
+  const confirmOrderPayment = async (id: string): Promise<void> => {
+    const order = orders.find((item) => item.id === id)
+    if (!order || order.paymentStatus !== 'pending' || order.status === 'cancelado') return
+    const total = `$${order.total.toLocaleString('es-CO')} COP`
+    if (!window.confirm(`¿Confirmas que recibiste el pago de ${total} del pedido #${id}?`)) return
+
+    setPaymentConfirmingOrderId(id)
+    try {
+      const result = await apiRequest<{ paymentStatus: string }>(`/orders/${id}/confirm-payment`, {
+        method: 'POST',
+      })
+      setOrders((previous) => previous.map((item) =>
+        item.id === id ? { ...item, paymentStatus: result.paymentStatus } : item
+      ))
+      setAdminNotifications((previous) => ({
+        ...previous,
+        pendingOrders: Math.max(0, previous.pendingOrders - 1),
+      }))
+      window.alert('Pago confirmado. El cliente verá este estado en su historial.')
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'No fue posible confirmar el pago.')
+    } finally {
+      setPaymentConfirmingOrderId(null)
+    }
+  }
+
   const openEditProduct = (p: AdminProduct) => {
     setEditProduct(p)
+    setImagePreviewFailed(false)
     setNewProduct({
       name: p.name,
       category: p.category,
@@ -4086,9 +4379,27 @@ function AdminPanel({
         method: editingOffer ? 'PATCH' : 'POST',
         body: { ...newOffer, discount },
       })
+      const savedOffer = { ...offer, productIds: offer.productIds.map(Number) }
+      const today = new Date().toLocaleDateString('sv-SE')
+      const offerIsCurrent = Boolean(savedOffer.active) && savedOffer.validFrom <= today
+        && (!savedOffer.validUntil || savedOffer.validUntil >= today)
       setOffers((previous) => editingOffer
-        ? previous.map((item) => item.id === editingOffer.id ? offer : item)
-        : [offer, ...previous])
+        ? previous.map((item) => item.id === editingOffer.id ? savedOffer : item)
+        : [savedOffer, ...previous])
+      setAdminProducts((previous) => previous.map((product) => {
+        if (product.offerId === savedOffer.id && !savedOffer.productIds.includes(product.id)) {
+          return { ...product, offerId: null, offerTitle: null, offerIsCurrent: false }
+        }
+        if (savedOffer.productIds.includes(product.id)) {
+          return {
+            ...product,
+            offerId: savedOffer.id,
+            offerTitle: savedOffer.title,
+            offerIsCurrent,
+          }
+        }
+        return product
+      }))
       setShowAddOffer(false)
       setEditingOffer(null)
       setNewOffer({ title: '', discount: '', code: '', validFrom: '', validUntil: '', productIds: [] })
@@ -4100,7 +4411,17 @@ function AdminPanel({
   const setOfferActive = async (offer: AdminOffer, active: boolean) => {
     try {
       await apiRequest(`/admin/offers/${offer.id}/active`, { method: 'PATCH', body: { active } })
-      setOffers((previous) => previous.map((item) => item.id === offer.id ? { ...item, active } : item))
+      const today = new Date().toLocaleDateString('sv-SE')
+      const offerIsCurrent = active && offer.validFrom <= today
+        && (!offer.validUntil || offer.validUntil >= today)
+      setOffers((previous) => previous.map((item) => item.id === offer.id
+        ? { ...item, active, productIds: active ? item.productIds : [] }
+        : item))
+      setAdminProducts((previous) => previous.map((product) => product.offerId === offer.id
+        ? active
+          ? { ...product, offerIsCurrent }
+          : { ...product, offerId: null, offerTitle: null, offerIsCurrent: false }
+        : product))
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'No fue posible actualizar la oferta.')
     }
@@ -4110,7 +4431,12 @@ function AdminPanel({
     if (!window.confirm(`¿Archivar la oferta "${offer.title}"? Se conservará su registro, pero dejará de aplicar.`)) return
     try {
       await apiRequest(`/admin/offers/${offer.id}`, { method: 'DELETE' })
-      setOffers((previous) => previous.map((item) => item.id === offer.id ? { ...item, active: false } : item))
+      setOffers((previous) => previous.map((item) => item.id === offer.id
+        ? { ...item, active: false, productIds: [] }
+        : item))
+      setAdminProducts((previous) => previous.map((product) => product.offerId === offer.id
+        ? { ...product, offerId: null, offerTitle: null, offerIsCurrent: false }
+        : product))
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'No fue posible archivar la oferta.')
     }
@@ -4127,15 +4453,6 @@ function AdminPanel({
       productIds: offer.productIds,
     })
     setShowAddOffer(true)
-  }
-
-  const setReviewActive = async (review: AdminReview, active: boolean) => {
-    try {
-      await apiRequest(`/admin/reviews/${review.id}/approval`, { method: 'PATCH', body: { approved: active } })
-      setAdminReviews((previous) => previous.map((item) => item.id === review.id ? { ...item, approved: active } : item))
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'No fue posible actualizar la reseña.')
-    }
   }
 
   const saveQuickSale = () => {
@@ -4254,7 +4571,10 @@ function AdminPanel({
   const filteredOrders = orders.filter((order) => {
     if (filtroEstado === 'todos') return true
     const status = normalizeOrderStatus(orderStatuses[order.id] || order.status)
-    if (filtroEstado === 'por-atender') return status === 'pendiente' || status === 'en_proceso'
+    const orderForQueue = { ...order, status }
+    if (filtroEstado === 'por-atender') return isOrderAwaitingAttention(orderForQueue)
+    if (filtroEstado === 'pendiente') return isOrderPendingPayment(orderForQueue)
+    if (filtroEstado === 'por-entregar') return isOrderAwaitingDelivery(orderForQueue)
     return status === filtroEstado
   })
   const filteredAppointments = appointments.filter((appointment) =>
@@ -4417,7 +4737,7 @@ function AdminPanel({
                 {[
                   { label: 'Total Ventas', value: `$${(allSalesRevenue/1000000).toFixed(1)}M`, sub: 'ventas no canceladas', color: '#0D5C3A', action: () => navigateToAdminSection('reportes', '?view=all') },
                   { label: 'Pedidos Totales', value: orders.length, sub: `${orders.filter(o=>(orderStatuses[o.id]||o.status)==='entregado').length} entregados`, color: '#1A8A5A', action: () => navigateToOrders('todos') },
-                  { label: 'Pedidos por atender', value: orders.filter(o=>(orderStatuses[o.id]||o.status)==='pendiente'||(orderStatuses[o.id]||o.status)==='en_proceso').length, sub: 'incluye pedidos confirmados', color: '#1A8A5A', action: () => navigateToOrders('por-atender') },
+                  { label: 'Pedidos por atender', value: orders.filter((order) => isOrderAwaitingAttention({ ...order, status: orderStatuses[order.id] || order.status })).length, sub: 'pendientes de pago y por entregar', color: '#1A8A5A', action: () => navigateToOrders('por-atender') },
                   { label: 'Clientes Activos', value: clients.filter((client) => client.active).length, sub: 'registrados', color: '#1A8A5A', action: () => navigateToClients('active') },
                   { label: 'Productos Activos', value: adminProducts.filter((product) => product.active && product.stock > 0).length, sub: 'con stock disponible', color: '#1A8A5A', action: () => navigateToInventory('active') },
                 ].map((stat) => (
@@ -4454,7 +4774,7 @@ function AdminPanel({
                 <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
                   {[
                     { label: 'Solicitudes de chat', value: adminNotifications.escalations, action: () => navigateToAdminSection('chats') },
-                    { label: 'Pedidos pendientes', value: adminNotifications.pendingOrders, action: () => navigateToOrders('por-atender') },
+                    { label: 'Pedidos pendientes de pago', value: adminNotifications.pendingOrders, action: () => navigateToOrders('pendiente') },
                     { label: 'Citas pendientes', value: adminNotifications.pendingAppointments, action: () => navigateToAppointments('pending') },
                     { label: 'Stock crítico', value: adminNotifications.criticalProducts, action: () => navigateToInventory('all') },
                   ].map((notification) => (
@@ -4720,7 +5040,7 @@ function AdminPanel({
             <div>
               <div className="flex items-center justify-between mb-5">
                 <p className="text-sm text-gray-500">{filteredProducts.length} productos registrados</p>
-                <button onClick={() => { setEditProduct(null); setNewProduct({ name:'', category:'Todo Terreno', price:'', stock:'', imgPreview:'', specs:[] }); setShowAddProduct(true) }} className={btnPrimary}>
+                <button onClick={() => { setEditProduct(null); setNewProduct({ name:'', category:'Todo Terreno', price:'', stock:'', imgPreview:'', specs:[] }); setImagePreviewFailed(false); setShowAddProduct(true) }} className={btnPrimary}>
                   + Agregar producto
                 </button>
               </div>
@@ -4742,7 +5062,7 @@ function AdminPanel({
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Categoría</label>
-                      <select className={inputCls} value={newProduct.category} onChange={(e) => setNewProduct((p) => ({ ...p, category: e.target.value, imgPreview: getBikeCategoryImage(e.target.value) }))}>
+                      <select className={inputCls} value={newProduct.category} onChange={(e) => { setImagePreviewFailed(false); setNewProduct((p) => ({ ...p, category: e.target.value })) }}>
                         {ADMIN_PRODUCT_CATEGORIES.map(c=><option key={c}>{c}</option>)}
                       </select>
                     </div>
@@ -4760,30 +5080,41 @@ function AdminPanel({
                         className={inputCls + ' mb-3'}
                         type="url"
                         aria-label="URL de imagen del producto"
-                        placeholder="Pega la URL de la imagen"
+                        placeholder="https://ejemplo.com/bicicleta.jpg"
                         value={newProduct.imgPreview.startsWith('data:') ? '' : newProduct.imgPreview}
-                        onChange={(event) => setNewProduct((product) => ({ ...product, imgPreview: event.target.value }))}
+                        onChange={(event) => {
+                          setImagePreviewFailed(false)
+                          setNewProduct((product) => ({ ...product, imgPreview: event.target.value }))
+                        }}
+                        onBlur={() => setNewProduct((product) => ({ ...product, imgPreview: product.imgPreview.trim() }))}
                       />
                       <label className="flex items-center gap-3 cursor-pointer border-2 border-dashed border-gray-200 hover:border-[#0D5C3A] rounded-xl p-4 transition-colors">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="w-8 h-8 text-gray-400">
                           <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
                         </svg>
                         <img
-                          src={newProduct.imgPreview || editProduct?.img || getBikeCategoryImage(newProduct.category)}
+                          src={imagePreviewFailed
+                            ? getBikeImageFallback(newProduct.category)
+                            : newProduct.imgPreview || editProduct?.img || getBikeCategoryImage(newProduct.category)}
                           alt={`Vista previa de ${newProduct.category}`}
                           onError={(event) => {
-                            const fallback = getBikeImageFallback(newProduct.category)
-                            handleImageFallback(event, fallback)
-                            setNewProduct((product) => ({ ...product, imgPreview: fallback }))
+                            setImagePreviewFailed(true)
+                            handleImageFallback(event, getBikeImageFallback(newProduct.category))
                           }}
                           className="h-16 w-16 rounded-lg object-cover"
                         />
-                        <span className="text-sm text-gray-500">Imagen sugerida por categoría · pulsa para subir otra</span>
+                        <span className="text-sm text-gray-500">
+                          Vista previa instantánea · pega una URL HTTP/HTTPS o pulsa para subir una imagen
+                          {imagePreviewFailed && <span className="block text-amber-700">No se pudo cargar el enlace; se muestra la imagen de respaldo.</span>}
+                        </span>
                         <input type="file" accept="image/*" className="hidden" onChange={handleImgUpload} />
                       </label>
                     </div>
                     <fieldset className="sm:col-span-2">
                       <legend className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Especificaciones técnicas</legend>
+                      <datalist id="bike-spec-suggestions">
+                        {BIKE_SPEC_TEMPLATE.map((label) => <option key={label} value={label} />)}
+                      </datalist>
                       <div className="space-y-2">
                         {newProduct.specs.map((spec, index) => (
                           <div key={index} className="grid grid-cols-[1fr_1fr_auto] gap-2">
@@ -4791,7 +5122,11 @@ function AdminPanel({
                               className={inputCls}
                               aria-label={`Nombre de especificación ${index + 1}`}
                               placeholder="Ej. Marco"
+                              list="bike-spec-suggestions"
                               maxLength={120}
+                              aria-invalid={Boolean(spec.label.trim()) && newProduct.specs.some((item, itemIndex) =>
+                                itemIndex !== index && item.label.trim().toLocaleLowerCase('es') === spec.label.trim().toLocaleLowerCase('es')
+                              )}
                               value={spec.label}
                               onChange={(event) => setNewProduct((product) => ({
                                 ...product,
@@ -4820,13 +5155,31 @@ function AdminPanel({
                           </div>
                         ))}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setNewProduct((product) => ({ ...product, specs: [...product.specs, { label: '', value: '' }] }))}
-                        className="mt-3 rounded-lg border border-dashed border-[#0D5C3A]/40 px-3 py-2 text-xs font-bold text-[#0D5C3A] hover:bg-[#0D5C3A]/5"
-                      >
-                        + Agregar especificación
-                      </button>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={newProduct.specs.length >= 40}
+                          onClick={() => setNewProduct((product) => ({ ...product, specs: [...product.specs, { label: '', value: '' }] }))}
+                          className="rounded-lg border border-dashed border-[#0D5C3A]/40 px-3 py-2 text-xs font-bold text-[#0D5C3A] hover:bg-[#0D5C3A]/5 disabled:opacity-50"
+                        >
+                          + Agregar propiedad
+                        </button>
+                        <button
+                          type="button"
+                          disabled={newProduct.specs.length >= 40}
+                          onClick={() => setNewProduct((product) => {
+                            const existing = new Set(product.specs.map((spec) => spec.label.trim().toLocaleLowerCase('es')))
+                            const suggestions = BIKE_SPEC_TEMPLATE
+                              .filter((label) => !existing.has(label.toLocaleLowerCase('es')))
+                              .slice(0, 40 - product.specs.length)
+                              .map((label) => ({ label, value: '' }))
+                            return { ...product, specs: [...product.specs, ...suggestions] }
+                          })}
+                          className="rounded-lg border border-gray-200 px-3 py-2 text-xs font-bold text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                        >
+                          Usar plantilla para bicicletas
+                        </button>
+                      </div>
                     </fieldset>
                   </div>
                   <div className="flex gap-3 mt-5">
@@ -5036,6 +5389,10 @@ function AdminPanel({
                           <input
                             type="checkbox"
                             checked={newOffer.productIds.includes(product.id)}
+                            disabled={product.offerIsCurrent && product.offerId !== editingOffer?.id}
+                            aria-label={product.offerIsCurrent && product.offerId !== editingOffer?.id
+                              ? `${product.name}: ya tiene una oferta activa`
+                              : product.name}
                             onChange={(event) => setNewOffer((offer) => ({
                               ...offer,
                               productIds: event.target.checked
@@ -5043,7 +5400,11 @@ function AdminPanel({
                                 : offer.productIds.filter((id) => id !== product.id),
                             }))}
                           />
-                          <span>{product.name}</span>
+                          <span className={product.offerIsCurrent && product.offerId !== editingOffer?.id ? 'text-gray-400' : ''}>
+                            {product.name}
+                            {product.offerIsCurrent && product.offerId !== editingOffer?.id
+                              && <span className="block text-[10px] text-amber-700">Oferta activa: {product.offerTitle}</span>}
+                          </span>
                         </label>
                       ))}
                     </div>
@@ -5055,37 +5416,43 @@ function AdminPanel({
                 </div>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {getAdminPage('offers', offers).items.map((o) => (
-                  <div key={o.id} className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
-                    <div className="flex items-start justify-between mb-3">
-                      <div>
-                        <p className="font-black text-[#1A1A1A] text-sm">{o.title}</p>
-                        <p className="text-xs text-gray-400 mt-0.5">{o.validFrom} → {o.validUntil || 'Sin vencimiento'}</p>
-                        <p className="text-xs text-gray-400 mt-0.5">{o.productIds.length} productos asociados</p>
-                      </div>
-                      <span className="text-2xl font-black text-[#0D5C3A]" style={{fontFamily:'Montserrat,sans-serif'}}>-{o.discount}%</span>
-                    </div>
-                    <div className="bg-[#F4F4F5] rounded-xl px-3 py-2 flex items-center justify-between mb-3">
-                      <span className="font-mono text-sm font-bold tracking-widest text-[#1A1A1A]">{o.code}</span>
-                      <span className="text-xs text-gray-400">código</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <button
-                        onClick={() => void setOfferActive(o, !o.active)}
-                        className={`flex items-center gap-2 text-xs font-bold ${o.active?'text-[#0D5C3A]':'text-gray-400'}`}
-                      >
-                        <div className={`w-8 h-4 rounded-full relative transition-colors ${o.active?'bg-[#0D5C3A]':'bg-gray-200'}`}>
-                          <span className={`absolute top-0.5 w-3 h-3 bg-white rounded-full shadow transition-all ${o.active?'left-4':'left-0.5'}`} />
+                {getAdminPage('offers', offers).items.map((o) => {
+                  const expired = isOfferExpired(o.validUntil, offerToday)
+                  const active = o.active && !expired
+                  return (
+                    <div key={o.id} className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+                      <div className="flex items-start justify-between mb-3">
+                        <div>
+                          <p className="font-black text-[#1A1A1A] text-sm">{o.title}</p>
+                          <p className="text-xs text-gray-400 mt-0.5">{o.validFrom} → {o.validUntil || 'Sin vencimiento'}</p>
+                          <p className="text-xs text-gray-400 mt-0.5">{o.productIds.length} productos asociados</p>
                         </div>
-                        {o.active ? 'Activa' : 'Inactiva'}
-                      </button>
-                      <div className="flex items-center gap-3">
-                        <button onClick={() => editOffer(o)} className="text-xs font-bold text-[#0D5C3A] hover:underline">Editar</button>
-                        <button onClick={() => void archiveOffer(o)} className="text-xs font-bold text-red-600 hover:underline">Archivar</button>
+                        <span className="text-2xl font-black text-[#0D5C3A]" style={{fontFamily:'Montserrat,sans-serif'}}>-{o.discount}%</span>
+                      </div>
+                      <div className="bg-[#F4F4F5] rounded-xl px-3 py-2 flex items-center justify-between mb-3">
+                        <span className="font-mono text-sm font-bold tracking-widest text-[#1A1A1A]">{o.code}</span>
+                        <span className="text-xs text-gray-400">código</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <button
+                          disabled={expired}
+                          title={expired ? 'Oferta vencida. Edita la fecha para volver a activarla.' : undefined}
+                          onClick={() => void setOfferActive(o, !active)}
+                          className={`flex items-center gap-2 text-xs font-bold ${active ? 'text-[#0D5C3A]' : 'text-gray-400'} disabled:cursor-not-allowed`}
+                        >
+                          <div className={`w-8 h-4 rounded-full relative transition-colors ${active ? 'bg-[#0D5C3A]' : 'bg-gray-200'}`}>
+                            <span className={`absolute top-0.5 w-3 h-3 bg-white rounded-full shadow transition-all ${active ? 'left-4' : 'left-0.5'}`} />
+                          </div>
+                          {active ? 'Activa' : 'Inactiva'}
+                        </button>
+                        <div className="flex items-center gap-3">
+                          <button onClick={() => editOffer(o)} className="text-xs font-bold text-[#0D5C3A] hover:underline">Editar</button>
+                          <button onClick={() => void archiveOffer(o)} className="text-xs font-bold text-red-600 hover:underline">Archivar</button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
               <AdminPagination
                 page={getAdminPage('offers', offers).page}
@@ -5437,7 +5804,7 @@ function AdminPanel({
                   <h2 className="text-lg font-black text-[#1A1A1A]">Gestión de pedidos</h2>
                   <p className="text-xs text-gray-500">
                     {filtroEstado === 'por-atender'
-                      ? 'Pedidos pendientes y confirmados que aún están en proceso.'
+                      ? 'Pedidos con pago pendiente o confirmado que aún no se han entregado.'
                       : 'Todos los pedidos registrados.'}
                   </p>
                 </div>
@@ -5451,7 +5818,8 @@ function AdminPanel({
                   >
                     <option value="todos">Todos los pedidos</option>
                     <option value="por-atender">Por atender</option>
-                    <option value="pendiente">Pendientes</option>
+                    <option value="pendiente">Pendientes de pago</option>
+                    <option value="por-entregar">Por entregar</option>
                     <option value="en_proceso">En proceso</option>
                     <option value="entregado">Entregados</option>
                   </select>
@@ -5509,7 +5877,7 @@ function AdminPanel({
                         </div>
                         <div>
                           <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Estado</label>
-                          <select className={inputCls + ' admin-order-status-select transition-colors duration-200'} value={orderStatuses[editOrderDraft.id] || editOrderDraft.status} onChange={e => setOrderStatuses(prev => ({...prev, [editOrderDraft.id]: e.target.value}))}>
+                          <select className={inputCls + ' admin-order-status-select transition-colors duration-200'} value={editOrderDraft.status} onChange={e => setEditOrderDraft((previous) => previous ? { ...previous, status: e.target.value } : previous)}>
                             <option value="pendiente">Pendiente</option>
                             <option value="en_proceso">En proceso</option>
                             <option value="enviado">Enviado</option>
@@ -5527,7 +5895,7 @@ function AdminPanel({
                       <button
                         onClick={async () => {
                           if (!editOrderDraft) return
-                          const status = orderStatuses[editOrderDraft.id] || editOrderDraft.status
+                          const status = editOrderDraft.status
                           if (await updateOrderStatus(editOrderDraft.id, status)) setEditingOrder(null)
                         }}
                         className={btnPrimary + ' flex-1'}
@@ -5541,9 +5909,9 @@ function AdminPanel({
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
                 {[
                   { label: 'Total pedidos', value: orders.length, color: '#0D5C3A', filter: 'todos' as const },
-                  { label: 'Pendientes', value: orders.filter((order) => normalizeOrderStatus(orderStatuses[order.id] || order.status) === 'pendiente').length, color: '#0D5C3A', filter: 'pendiente' as const },
-                  { label: 'En proceso', value: orders.filter((order) => normalizeOrderStatus(orderStatuses[order.id] || order.status) === 'en_proceso').length, color: '#0D5C3A', filter: 'en_proceso' as const },
-                  { label: 'Entregados', value: orders.filter((order) => normalizeOrderStatus(orderStatuses[order.id] || order.status) === 'entregado').length, color: '#0D5C3A', filter: 'entregado' as const },
+                  { label: 'Pendientes de pago', value: orders.filter((order) => isOrderPendingPayment({ ...order, status: orderStatuses[order.id] || order.status })).length, color: '#0D5C3A', filter: 'pendiente' as const },
+                  { label: 'Por entregar', value: orders.filter((order) => isOrderAwaitingDelivery({ ...order, status: orderStatuses[order.id] || order.status })).length, color: '#0D5C3A', filter: 'por-entregar' as const },
+                  { label: 'Entregados', value: orders.filter((order) => isOrderDelivered(orderStatuses[order.id] || order.status)).length, color: '#0D5C3A', filter: 'entregado' as const },
                 ].map(s => (
                   <button
                     key={s.label}
@@ -5562,7 +5930,7 @@ function AdminPanel({
                   <table className="w-full text-sm">
                     <thead className="bg-[#F4F4F5]">
                       <tr>
-                        {['#Pedido','Factura','Cliente','Producto','Estado','Total','Fecha','Acciones'].map(h=>(
+                        {['#Pedido','Factura','Cliente','Producto','Estado','Pago','Total','Fecha','Acciones'].map(h=>(
                           <th key={h} className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
                         ))}
                       </tr>
@@ -5594,10 +5962,28 @@ function AdminPanel({
                                 {isPendingStatus ? 'Pendiente' : isProcessingStatus ? 'Confirmado' : st.replace('_', ' ')}
                               </span>
                             </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                                o.paymentStatus === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                              }`}>
+                                {o.paymentStatus === 'paid' ? 'Pago confirmado' : 'Pago pendiente'}
+                              </span>
+                            </td>
                             <td className="px-4 py-3 font-black text-xs text-[#0D5C3A] whitespace-nowrap">${o.total.toLocaleString('es-CO')}</td>
                             <td className="px-4 py-3 text-xs text-gray-400 whitespace-nowrap">{o.date}</td>
                             <td className="px-4 py-3">
                               <div className="flex items-center gap-2">
+                                {o.paymentStatus === 'pending' && !['cancelado', 'cancelled'].includes(normalizedStatus) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void confirmOrderPayment(o.id)}
+                                    disabled={paymentConfirmingOrderId === o.id}
+                                    className="rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[10px] font-bold text-white transition-colors hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60"
+                                    title="Confirmar únicamente después de recibir el dinero"
+                                  >
+                                    {paymentConfirmingOrderId === o.id ? 'Confirmando…' : 'Confirmar pago'}
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => { setEditingOrder(o); setEditOrderDraft({...o}) }}
                                   className="admin-order-action admin-order-action--edit p-1 rounded transition-colors duration-200"
@@ -5627,67 +6013,6 @@ function AdminPanel({
                   page={getAdminPage('orders', filteredOrders).page}
                   total={filteredOrders.length}
                   onChange={(page) => setAdminPage('orders', page)}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* ── RESEÑAS ── */}
-          {section === 'resenas' && (
-            <div>
-              <p className="text-sm text-gray-500 mb-5">{adminReviews.length} reseñas de clientes</p>
-              <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-[#F4F4F5]">
-                      <tr>
-                        {['Reviewer','Calificación','Comentario','Fecha','Estado','Acciones'].map(h=>(
-                          <th key={h} className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">{h}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {getAdminPage('reviews', adminReviews).items.map((review) => {
-                        const active = review.approved
-                        const reviewDate = new Date(review.createdAt).toLocaleDateString()
-                        return (
-                          <tr key={review.id} className="hover:bg-[#F4F4F5]/50 transition-colors">
-                            <td className="px-4 py-3">
-                              <p className="font-semibold text-xs text-[#1A1A1A]">{review.author}</p>
-                              <p className="text-[10px] text-[#0D5C3A] font-bold">{review.productName}</p>
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-0.5">
-                                {[1,2,3,4,5].map(s=>(
-                                  <svg key={s} className={`w-3 h-3 ${s<=review.rating?'fill-[#0D5C3A] text-[#0D5C3A]':'fill-gray-200 text-gray-200'}`} viewBox="0 0 20 20">
-                                    <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"/>
-                                  </svg>
-                                ))}
-                              </div>
-                            </td>
-                            <td className="px-4 py-3 text-xs text-gray-600 max-w-[200px]">
-                              <p className="truncate">{review.comment}</p>
-                            </td>
-                            <td className="px-4 py-3 text-xs text-gray-400">{reviewDate}</td>
-                            <td className="px-4 py-3">
-                              <span className={`text-xs font-bold px-2 py-1 rounded-full ${active ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>{active ? 'Activa' : 'Inactiva'}</span>
-                            </td>
-                            <td className="px-4 py-3">
-                              <button
-                                onClick={() => void setReviewActive(review, !active)}
-                                className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border transition-colors ${active ? 'border-gray-200 text-gray-600' : 'border-green-200 text-green-700'}`}
-                              >{active ? 'Deshabilitar' : 'Habilitar'}</button>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                <AdminPagination
-                  page={getAdminPage('reviews', adminReviews).page}
-                  total={adminReviews.length}
-                  onChange={(page) => setAdminPage('reviews', page)}
                 />
               </div>
             </div>
@@ -5782,6 +6107,7 @@ function normalizePriceFilter(value: string): string {
 }
 
 export default function App() {
+  const prefersReducedMotion = useReducedMotion()
   const [menuOpen, setMenuOpen] = useState(false)
   const [activeNavMenu, setActiveNavMenu] = useState<string | null>(null)
   const [pageTransition, setPageTransition] = useState<string | null>(null)
@@ -5806,6 +6132,7 @@ export default function App() {
   const [adminLoginOpen, setAdminLoginOpen] = useState(false)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [authModalOpen, setAuthModalOpen] = useState(false)
+  const [passwordResetToken, setPasswordResetToken] = useState('')
   const [ordersModalOpen, setOrdersModalOpen] = useState(false)
   const [checkoutAfterAuth, setCheckoutAfterAuth] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
@@ -5813,14 +6140,277 @@ export default function App() {
   const [legalModal, setLegalModal] = useState<'terminos' | 'privacidad' | 'cookies' | null>(null)
   // The initial experience is always light; the theme control can opt in to dark mode.
   const [darkMode, setDarkMode] = useState(false)
-  const [publicReviews, setPublicReviews] = useState<PublicReview[]>([])
+  const appShellRef = useRef<HTMLDivElement>(null)
+  const catalogRef = useRef<HTMLElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const headerRef = useRef<HTMLElement>(null)
+  const carouselTimelineRef = useRef<gsap.core.Timeline | null>(null)
+  const carouselPlaybackRef = useRef({ heroVisible: false, documentVisible: true })
   const transitionTimeoutRef = useRef<number | null>(null)
   const cartToastTimeoutRef = useRef<number | null>(null)
   const wishlistRequestsRef = useRef(new Set<number>())
   const cartSyncReadyUserIdRef = useRef<number | null>(null)
   const cartSyncQueueRef = useRef<Promise<void>>(Promise.resolve())
+
+  const heroImages = prefersReducedMotion ? CONFIG.imagenes.slice(0, 1) : CONFIG.imagenes
+
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const token = new URLSearchParams(url.hash.slice(1)).get('resetToken')
+    if (!token) return
+    url.hash = ''
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+    setPasswordResetToken(token)
+    setAuthModalOpen(true)
+  }, [])
+
+  useGSAP((_, contextSafe) => {
+    const root = appShellRef.current
+    if (!root || prefersReducedMotion) return
+    const makeContextSafe = contextSafe ?? (<T extends Function>(callback: T): T => callback)
+
+    const hero = root.querySelector<HTMLElement>('#hero')
+    const background = root.querySelector<HTMLElement>('.hero__bg')
+    const slides = Array.from(root.querySelectorAll<HTMLElement>('[data-hero-slide]'))
+    const slideImages = slides
+      .map((slide) => slide.querySelector<HTMLImageElement>('img'))
+      .filter((image): image is HTMLImageElement => image !== null)
+    const content = root.querySelector<HTMLElement>('.store-hero__content')
+    const badge = root.querySelector<HTMLElement>('.store-hero__eyebrow')
+    const words = Array.from(root.querySelectorAll<HTMLElement>('[data-hero-word]'))
+    const description = root.querySelector<HTMLElement>('.store-hero__description')
+    const cta = root.querySelector<HTMLElement>('.store-hero__cta')
+    const header = root.querySelector('#store-header')
+    const chatAction = root.querySelector('.bike-chat-widget__action')
+
+    if (
+      !hero || !background || !slides.length || slideImages.length !== slides.length ||
+      !content || !badge || !words.length || !description || !cta
+    ) return
+
+    const playback = carouselPlaybackRef.current
+    playback.documentVisible = !document.hidden
+    const heroBounds = hero.getBoundingClientRect()
+    playback.heroVisible = heroBounds.bottom > 0 && heroBounds.top < window.innerHeight
+
+    let disposed = false
+    let firstImageDecoded = false
+    let pointerOverHero = false
+
+    const master = gsap.timeline({
+      repeat: CONFIG.carrusel.loop ? -1 : 0,
+      paused: true,
+    })
+    carouselTimelineRef.current = master
+
+    const activateSlide = makeContextSafe((activeIndex: number) => {
+      slides.forEach((slide, index) => {
+        slide.setAttribute('aria-hidden', String(index !== activeIndex))
+      })
+    })
+
+    const syncPlayback = makeContextSafe(() => {
+      const shouldPlay =
+        firstImageDecoded &&
+        playback.heroVisible &&
+        playback.documentVisible &&
+        !(CONFIG.carrusel.pausarAlHover && pointerOverHero)
+
+      if (shouldPlay) master.play()
+      else master.pause()
+    })
+
+    const slideDirection = (index: number): number => {
+      if (CONFIG.carrusel.direccion === 'derecha') return 1
+      if (CONFIG.carrusel.direccion === 'alternada') return index % 2 === 0 ? -1 : 1
+      return -1
+    }
+
+    // Los estados iniciales de las diapositivas pertenecen a la misma timeline maestra.
+    master
+      .set(slides, { xPercent: 100, autoAlpha: 0 }, 0)
+      .set(slides[0], { xPercent: 0, autoAlpha: 1 }, 0)
+
+    slides.forEach((slide, index) => {
+      const nextIndex = (index + 1) % slides.length
+      const currentImage = slideImages[index]
+      const nextSlide = slides[nextIndex]
+      const nextImage = slideImages[nextIndex]
+      const slideStart = index * (CONFIG.carrusel.duracionSlide + CONFIG.carrusel.duracionTransicion)
+      const transitionStart = slideStart + CONFIG.carrusel.duracionSlide
+      const direction = slideDirection(index)
+
+      master.call(() => activateSlide(index), [], slideStart)
+      master
+        .set(currentImage, { scale: CONFIG.carrusel.zoomPorSlide.desde }, slideStart)
+        .to(currentImage, {
+          scale: CONFIG.carrusel.zoomPorSlide.hasta,
+          duration: CONFIG.carrusel.duracionSlide,
+          ease: 'none',
+        }, slideStart)
+        .set(nextSlide, { xPercent: -direction * 100, autoAlpha: 1 }, transitionStart)
+        .set(nextImage, { scale: CONFIG.carrusel.zoomPorSlide.desde }, transitionStart)
+        .to(slide, {
+          xPercent: direction * 100 * (1 - CONFIG.carrusel.parallaxEntreCapas),
+          duration: CONFIG.carrusel.duracionTransicion,
+          ease: CONFIG.carrusel.easeTransicion,
+        }, transitionStart)
+        .to(nextSlide, {
+          xPercent: 0,
+          duration: CONFIG.carrusel.duracionTransicion,
+          ease: CONFIG.carrusel.easeTransicion,
+        }, transitionStart)
+        .set(slide, { autoAlpha: 0 }, transitionStart + CONFIG.carrusel.duracionTransicion)
+    })
+
+    // El parallax y la salida del contenido siguen el scroll; el control de visibilidad pausa el carrusel.
+    const scrollTimeline = gsap.timeline({
+      scrollTrigger: {
+        trigger: hero,
+        start: 'top top',
+        end: 'bottom top',
+        scrub: CONFIG.scroll.scrub,
+        invalidateOnRefresh: true,
+      },
+    })
+    scrollTimeline
+      .to(background, { yPercent: CONFIG.scroll.parallaxFondo * 100, ease: 'none' }, 0)
+      .to(content, {
+        y: CONFIG.scroll.contenidoY,
+        autoAlpha: CONFIG.scroll.contenidoOpacidad,
+        ease: 'none',
+      }, 0)
+
+    const visibilityTrigger = ScrollTrigger.create({
+      trigger: hero,
+      start: 'top bottom',
+      end: 'bottom top',
+      onToggle: makeContextSafe((trigger: ScrollTrigger) => {
+        playback.heroVisible = trigger.isActive
+        syncPlayback()
+      }),
+    })
+
+    const onVisibilityChange = makeContextSafe(() => {
+      playback.documentVisible = !document.hidden
+      syncPlayback()
+    })
+    const onImageSettled = makeContextSafe(() => ScrollTrigger.refresh())
+    const imageListener = () => onImageSettled()
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    slideImages.forEach((image) => {
+      image.addEventListener('load', imageListener)
+      image.addEventListener('error', imageListener)
+    })
+
+    const onPointerEnter = makeContextSafe(() => {
+      pointerOverHero = true
+      syncPlayback()
+    })
+    const onPointerLeave = makeContextSafe(() => {
+      pointerOverHero = false
+      syncPlayback()
+    })
+    if (CONFIG.carrusel.pausarAlHover) {
+      hero.addEventListener('pointerenter', onPointerEnter)
+      hero.addEventListener('pointerleave', onPointerLeave)
+    }
+
+    let hasStartedEntrance = false
+    const startAfterDecode = makeContextSafe(() => {
+      if (disposed || hasStartedEntrance) return
+      hasStartedEntrance = true
+      firstImageDecoded = true
+      ScrollTrigger.refresh()
+
+      const mobileFactor = window.matchMedia(`(max-width: ${CONFIG.entrada.breakpointMovil}px)`).matches ? 0.5 : 1
+      const intro = gsap.timeline()
+      intro
+        .fromTo(background,
+          { scale: CONFIG.entrada.zoomFondo.desde },
+          {
+            scale: CONFIG.entrada.zoomFondo.hasta,
+            duration: CONFIG.entrada.zoomFondo.duracion,
+            ease: CONFIG.entrada.zoomFondo.ease,
+          },
+          0,
+        )
+        .fromTo(badge,
+          { autoAlpha: 0, y: CONFIG.entrada.badge.y * mobileFactor },
+          { autoAlpha: 1, y: 0, duration: CONFIG.entrada.badge.duracion, ease: CONFIG.entrada.badge.ease },
+          0.45,
+        )
+        .fromTo(words,
+          {
+            autoAlpha: 0,
+            y: CONFIG.entrada.titulo.y * mobileFactor,
+            rotateX: CONFIG.entrada.titulo.rotateX * mobileFactor,
+            transformPerspective: 800,
+          },
+          {
+            autoAlpha: 1,
+            y: 0,
+            rotateX: 0,
+            duration: CONFIG.entrada.titulo.duracion,
+            stagger: CONFIG.entrada.titulo.stagger,
+            ease: CONFIG.entrada.titulo.ease,
+          },
+          1.05,
+        )
+        .fromTo([description, cta],
+          { autoAlpha: 0, y: CONFIG.entrada.resto.y * mobileFactor },
+          {
+            autoAlpha: 1,
+            y: 0,
+            duration: CONFIG.entrada.resto.duracion,
+            stagger: CONFIG.entrada.resto.stagger,
+            ease: CONFIG.entrada.resto.ease,
+          },
+          2.2,
+        )
+
+      if (header) {
+        intro.fromTo(
+          header,
+          { autoAlpha: 0, y: CONFIG.entrada.encabezado.y },
+          { autoAlpha: 1, y: 0, duration: CONFIG.entrada.encabezado.duracion },
+          0,
+        )
+      }
+      if (chatAction) {
+        intro.fromTo(
+          chatAction,
+          { autoAlpha: 0, y: CONFIG.entrada.chat.y },
+          { autoAlpha: 1, y: 0, duration: CONFIG.entrada.chat.duracion },
+          2.85,
+        )
+      }
+
+      syncPlayback()
+    })
+
+    const firstImage = slideImages[0]
+    if (typeof firstImage.decode === 'function') {
+      void firstImage.decode().then(startAfterDecode, startAfterDecode)
+    } else {
+      startAfterDecode()
+    }
+
+    return () => {
+      disposed = true
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      slideImages.forEach((image) => {
+        image.removeEventListener('load', imageListener)
+        image.removeEventListener('error', imageListener)
+      })
+      if (CONFIG.carrusel.pausarAlHover) {
+        hero.removeEventListener('pointerenter', onPointerEnter)
+        hero.removeEventListener('pointerleave', onPointerLeave)
+      }
+      visibilityTrigger.kill()
+      if (carouselTimelineRef.current === master) carouselTimelineRef.current = null
+    }
+  }, { scope: appShellRef, dependencies: [prefersReducedMotion], revertOnUpdate: true })
 
   const refreshUserWishlist = async (user: AuthUser): Promise<void> => {
     const guestItems = getSavedWishlist()
@@ -5861,8 +6451,6 @@ export default function App() {
         description: item.description || local?.description || '',
         gallery: Array.isArray(item.gallery) ? item.gallery : local?.gallery ?? [],
         specs: Array.isArray(item.specs) ? item.specs : local?.specs ?? [],
-        rating: Number(item.rating ?? local?.rating ?? 0),
-        reviews: Number(item.reviews ?? local?.reviews ?? 0),
         badge: item.badge ?? local?.badge ?? null,
         darkBg: local?.darkBg,
       } as Product
@@ -5954,8 +6542,6 @@ export default function App() {
             description: item.description || local?.description || '',
             gallery: item.gallery?.length ? item.gallery : local?.gallery ?? [],
             specs: item.specs?.length ? item.specs : local?.specs ?? [],
-            rating: Number(item.rating ?? local?.rating ?? 0),
-            reviews: Number(item.reviews ?? local?.reviews ?? 0),
             badge: item.badge ?? local?.badge ?? null,
             darkBg: local?.darkBg,
           } as Product
@@ -5991,12 +6577,6 @@ export default function App() {
           console.error('No fue posible restaurar la sesión de usuario.', error)
         }
       })
-  }, [])
-
-  useEffect(() => {
-    void apiRequest<PublicReview[]>('/reviews?limit=100')
-      .then(setPublicReviews)
-      .catch((error: unknown) => console.warn('No fue posible cargar las reseñas.', error))
   }, [])
 
   useEffect(() => () => {
@@ -6046,6 +6626,199 @@ export default function App() {
     else if (priceSort === 'mayor') list = [...list].sort((a, b) => b.price - a.price)
     return list
   })()
+
+  const catalogAnimationKey = filteredProducts
+    .map((product) => `${product.id}:${product.img}`)
+    .join('|')
+
+  // Reconfigura ScrollTrigger al filtrar, ordenar o cargar productos distintos.
+  useGSAP((_, contextSafe) => {
+    const catalog = catalogRef.current
+    if (!catalog) return
+
+    const cards = gsap.utils.toArray<HTMLElement>('.product-card', catalog)
+    const images = cards
+      .map((card) => card.querySelector<HTMLImageElement>('.catalog-card__image'))
+      .filter((image): image is HTMLImageElement => image !== null)
+    let refreshFrame: number | null = null
+
+    const refreshAfterImageChange = () => {
+      if (refreshFrame !== null) window.cancelAnimationFrame(refreshFrame)
+      refreshFrame = window.requestAnimationFrame(() => {
+        refreshFrame = null
+        ScrollTrigger.refresh()
+      })
+    }
+
+    images.forEach((image) => {
+      image.addEventListener('load', refreshAfterImageChange)
+      image.addEventListener('error', refreshAfterImageChange)
+    })
+    refreshAfterImageChange()
+
+    const clearAnimationStyles = (targets: HTMLElement[]) => {
+      targets.forEach((target) => {
+        target.style.removeProperty('opacity')
+        target.style.removeProperty('visibility')
+        target.style.removeProperty('transform')
+        target.style.removeProperty('translate')
+        target.style.removeProperty('rotate')
+        target.style.removeProperty('scale')
+        target.style.removeProperty('will-change')
+      })
+    }
+
+    const media = gsap.matchMedia(catalog)
+    media.add(
+      {
+        siempre: 'all',
+        esMovil: '(max-width: 768px)',
+        reducirMovimiento: '(prefers-reduced-motion: reduce)',
+      },
+      (match) => {
+        const conditions = match.conditions as {
+          siempre: boolean
+          esMovil: boolean
+          reducirMovimiento: boolean
+        }
+
+        if (conditions.reducirMovimiento || cards.length === 0) {
+          gsap.killTweensOf(cards)
+          gsap.killTweensOf(images)
+          clearAnimationStyles(cards)
+          clearAnimationStyles(images)
+          return
+        }
+
+        const animation = CONFIG.catalogo
+        const animatesCard = animation.variante !== 'imagen'
+        const animatesImage = animation.variante !== 'tarjeta'
+        const startScale = conditions.esMovil
+          ? animation.movil.escalaDesde
+          : animation.tarjeta.escalaDesde
+        const startY = conditions.esMovil
+          ? animation.movil.yDesde
+          : animation.tarjeta.yDesde
+        const duration = conditions.esMovil
+          ? animation.movil.duracion
+          : animation.tarjeta.duracion
+        const soloUnaVez = conditions.esMovil
+          ? animation.movil.soloUnaVez
+          : animation.scroll.soloUnaVez
+        const triggerEnd = animation.scroll.modo === 'scrub'
+          ? animation.scroll.fin
+          : 'bottom top'
+        const stagger = animation.escalonado.activo
+          ? animation.escalonado.separacion
+          : 0
+        const makeContextSafe = contextSafe ?? (<T extends Function>(callback: T): T => callback)
+        const pendingBatchFrames = new Set<number>()
+
+        if (animatesCard) {
+          gsap.set(cards, {
+            scale: startScale,
+            opacity: animation.tarjeta.opacidadDesde,
+            y: startY,
+          })
+        }
+        if (animatesImage) {
+          gsap.set(images, { scale: animation.imagen.escalaDesde })
+        }
+
+        const setWillChange = (targets: HTMLElement[], active: boolean) => {
+          targets.forEach((target) => {
+            if (active) target.style.willChange = 'transform, opacity'
+            else target.style.removeProperty('will-change')
+          })
+        }
+
+        const animateBatch = makeContextSafe((targets: Element[], entering: boolean) => {
+          const batchCards = targets.filter(
+            (target): target is HTMLElement => target instanceof HTMLElement && catalog.contains(target),
+          )
+          if (!batchCards.length) return
+
+          const batchImages = batchCards
+            .map((card) => card.querySelector<HTMLElement>('.catalog-card__image'))
+            .filter((image): image is HTMLElement => image !== null)
+
+          if (animatesCard) {
+            gsap.to(batchCards, {
+              scale: entering ? animation.tarjeta.escalaHasta : startScale,
+              opacity: entering ? 1 : animation.tarjeta.opacidadDesde,
+              y: entering ? 0 : startY,
+              duration,
+              ease: entering ? animation.tarjeta.ease : 'power3.in',
+              stagger: { each: stagger, from: entering ? 'start' : 'end' },
+              overwrite: 'auto',
+              onStart: () => setWillChange(batchCards, true),
+              onComplete: () => setWillChange(batchCards, false),
+              onInterrupt: () => setWillChange(batchCards, false),
+            })
+          }
+
+          if (animatesImage) {
+            gsap.to(batchImages, {
+              scale: entering ? animation.imagen.escalaHasta : animation.imagen.escalaDesde,
+              duration: animation.imagen.duracion,
+              ease: entering ? animation.imagen.ease : 'power2.in',
+              stagger: { each: stagger, from: entering ? 'start' : 'end' },
+              overwrite: 'auto',
+              onStart: () => setWillChange(batchImages, true),
+              onComplete: () => setWillChange(batchImages, false),
+              onInterrupt: () => setWillChange(batchImages, false),
+            })
+          }
+        })
+
+        const scheduleBatchAnimation = (targets: Element[], entering: boolean) => {
+          let frame = 0
+          frame = window.requestAnimationFrame(() => {
+            pendingBatchFrames.delete(frame)
+            animateBatch([...targets], entering)
+          })
+          pendingBatchFrames.add(frame)
+        }
+
+        ScrollTrigger.batch('.product-card', {
+          start: animation.scroll.inicio,
+          end: triggerEnd,
+          once: soloUnaVez,
+          onEnter: (batch) => scheduleBatchAnimation(batch, true),
+          onEnterBack: (batch) => scheduleBatchAnimation(batch, true),
+          onLeave: (batch) => {
+            if (!soloUnaVez) scheduleBatchAnimation(batch, false)
+          },
+          onLeaveBack: (batch) => {
+            if (!soloUnaVez) scheduleBatchAnimation(batch, false)
+          },
+        })
+
+        return () => {
+          pendingBatchFrames.forEach((frame) => window.cancelAnimationFrame(frame))
+          pendingBatchFrames.clear()
+          gsap.killTweensOf(cards)
+          gsap.killTweensOf(images)
+          clearAnimationStyles(cards)
+          clearAnimationStyles(images)
+        }
+      },
+    )
+
+    return () => {
+      images.forEach((image) => {
+        image.removeEventListener('load', refreshAfterImageChange)
+        image.removeEventListener('error', refreshAfterImageChange)
+      })
+      if (refreshFrame !== null) window.cancelAnimationFrame(refreshFrame)
+      cards.forEach((card) => card.style.removeProperty('will-change'))
+      images.forEach((image) => image.style.removeProperty('will-change'))
+    }
+  }, {
+    scope: catalogRef,
+    dependencies: [catalogAnimationKey],
+    revertOnUpdate: true,
+  })
 
   const addToCart = (product: Pick<CartItem, 'id' | 'name' | 'price' | 'priceLabel' | 'img'>) => {
     setCartItems((prev) => {
@@ -6195,7 +6968,7 @@ export default function App() {
 
   const scrollTo = (sectionId: string) => {
     const el = document.getElementById(sectionId)
-    if (el) el.scrollIntoView({ behavior: 'smooth' })
+    if (el) el.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth' })
     setMenuOpen(false)
   }
 
@@ -6205,7 +6978,7 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell min-h-screen dark:text-gray-100 transition-colors duration-200">
+    <div ref={appShellRef} className="app-shell min-h-screen dark:text-gray-100 transition-colors duration-200">
       {cartToast && (
         <div role="status" aria-live="polite" className="fixed right-4 top-4 z-[220] flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-2xl bg-[#0D5C3A] px-4 py-3 text-sm font-bold text-white shadow-2xl motion-safe:animate-[pulse_0.35s_ease-out_1]">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/20" aria-hidden="true">✓</span>
@@ -6221,7 +6994,10 @@ export default function App() {
       >
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16 lg:h-20">
-            <button onClick={() => scrollTo('hero')} className="flex-shrink-0 flex items-center">
+            <button
+              onClick={() => scrollTo('hero')}
+              className="site-header-logo flex-shrink-0 flex items-center"
+            >
               <BSLogo size={52} />
             </button>
 
@@ -6504,34 +7280,70 @@ export default function App() {
       </header>
 
       {/* ─── HERO ─────────────────────────────────────────────────────────── */}
-      <section id="hero" className="store-hero relative overflow-hidden bg-[#0b1713] text-white">
-        <div
-          className="store-hero__image absolute inset-0 bg-cover bg-center"
-          style={{ backgroundImage: 'url(https://images.unsplash.com/photo-1506316940527-4d1c138978a0?auto=format&fit=crop&w=2000&q=85)' }}
-        />
-        <div className="store-hero__overlay absolute inset-0" />
-        <div className="store-hero__glow absolute -right-32 -top-32 h-96 w-96 rounded-full" aria-hidden="true" />
+      <section
+        id="hero"
+        aria-label="Bicicletas destacadas"
+        aria-roledescription="carousel"
+        className="store-hero relative overflow-hidden text-white"
+        style={HERO_STYLE}
+      >
+        <div className="hero__bg store-hero__image-track" aria-hidden="false">
+          <div className="hero__slides">
+            {heroImages.map((image, index) => (
+              <div
+                key={image.src}
+                className="hero__slide store-hero__image-panel"
+                data-hero-slide
+                role="group"
+                aria-roledescription="slide"
+                aria-label={`Diapositiva ${index + 1} de ${heroImages.length}`}
+                aria-hidden={index !== 0}
+              >
+                <img
+                  src={image.src}
+                  alt={image.alt}
+                  loading={index === 0 ? 'eager' : 'lazy'}
+                  fetchPriority={index === 0 ? 'high' : 'auto'}
+                  decoding="async"
+                  style={{ objectPosition: image.posicionFoco }}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="store-hero__overlay" aria-hidden="true" />
+        <div className="store-hero__glow" aria-hidden="true" />
 
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-24 lg:py-40">
-          <div className="store-hero__content max-w-2xl">
-            <span className="store-hero__eyebrow mb-5 inline-flex items-center gap-2 rounded-full border border-emerald-300/30 bg-emerald-300/10 px-4 py-2 text-xs font-bold uppercase tracking-[0.18em] text-emerald-200">
-              Diseñadas para ir más lejos
+        <div className="store-hero__content max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-2xl">
+            <span className="store-hero__eyebrow mb-5 inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold uppercase tracking-[0.18em]">
+              DISEÑADAS PARA IR MÁS LEJOS
             </span>
-            <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black leading-tight sm:leading-none mb-6" style={{ fontFamily: 'Montserrat, sans-serif' }}>
-              Encuentra tu <br /><span className="store-hero__accent">ruta perfecta.</span>
+            <h1
+              aria-label="Encuentra tu ruta perfecta."
+              className="store-hero__title font-black mb-6"
+              style={{ fontFamily: 'Montserrat, sans-serif' }}
+            >
+              <span className="store-hero__word-mask"><span className="store-hero__title-word" data-hero-word>Encuentra</span></span>{' '}
+              <span className="store-hero__word-mask"><span className="store-hero__title-word" data-hero-word>tu</span></span><br />
+              <span className="store-hero__word-mask"><span className="store-hero__title-word store-hero__accent" data-hero-word>ruta</span></span>{' '}
+              <span className="store-hero__word-mask"><span className="store-hero__title-word store-hero__accent" data-hero-word>perfecta.</span></span>
             </h1>
-            <p className="store-hero__description text-base sm:text-lg lg:text-xl leading-relaxed mb-8 sm:mb-10 max-w-xl">
+            <p
+              className="store-hero__description text-base sm:text-lg lg:text-xl leading-relaxed mb-8 sm:mb-10 max-w-xl"
+            >
               Explora nuestra colección de bicicletas de ruta, montaña y urbanas de alto rendimiento.
             </p>
             <div className="flex flex-wrap gap-4">
               <button
-                onClick={() => runPrimaryTransition('Preparando el catálogo…', () => {
+                onClick={() => {
                   setActiveCategory('Todas')
                   scrollTo('productos')
-                })}
-                className="store-hero__cta min-h-12 bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-bold px-8 sm:px-10 py-4 rounded-full text-sm tracking-widest uppercase"
+                }}
+                className="store-hero__cta min-h-12 font-bold px-8 sm:px-10 py-4 rounded-full text-sm tracking-widest uppercase"
+                style={{ backgroundColor: CONFIG.colores.acento }}
               >
-                Ver Bicicletas
+                VER BICICLETAS
               </button>
             </div>
           </div>
@@ -6556,7 +7368,7 @@ export default function App() {
       </section>
 
       {/* ─── FEATURED PRODUCTS ────────────────────────────────────────────── */}
-      <section id="productos" className="catalog-section py-12 sm:py-20 lg:py-28">
+      <section id="productos" ref={catalogRef} className="catalog-section py-12 sm:py-20 lg:py-28" style={CATALOG_STYLE}>
         <div className="catalog-section__content max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-end justify-between gap-4 mb-8">
             <div>
@@ -6578,13 +7390,21 @@ export default function App() {
               <button
                 key={cat}
                 onClick={() => setActiveCategory(cat)}
-                className={`min-h-11 px-4 sm:px-5 py-2 rounded-full text-sm font-bold transition-all duration-200 ${
+                className={`relative min-h-11 px-4 sm:px-5 py-2 rounded-full text-sm font-bold transition-all duration-200 ${
                   activeCategory === cat
                     ? 'bg-[#0D5C3A] text-white shadow-md'
                     : 'bg-[#F4F4F5] text-gray-600 hover:bg-gray-200'
                 }`}
               >
                 {cat}
+                {activeCategory === cat && (
+                  <motion.span
+                    layoutId="catalog-category-underline"
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-4 bottom-1 h-0.5 rounded-full bg-white"
+                    transition={{ duration: prefersReducedMotion ? 0 : 0.25, ease: 'easeOut' }}
+                  />
+                )}
               </button>
             ))}
             <div className="catalog-sort ml-auto flex items-center gap-2">
@@ -6656,8 +7476,12 @@ export default function App() {
             </div>
           ) : (
             <div className="grid min-w-0 grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
-              {filteredProducts.map((p) => (
-                <div key={p.id} className="catalog-card group min-w-0 hover:-translate-y-1">
+              {filteredProducts.map((p, index) => (
+                <div
+                  key={p.id}
+                  className="product-card min-w-0 h-full"
+                >
+                <div className="product-card__inner catalog-card group min-w-0 h-full">
                   <div
                     className="catalog-card__media relative cursor-zoom-in"
                     onClick={() => setSelectedProduct(p)}
@@ -6665,10 +7489,13 @@ export default function App() {
                     <img
                       src={p.img || getBikeCategoryImage(p.category)}
                       alt={p.name}
-                      className={`catalog-card__image absolute inset-0 transition-transform duration-500 group-hover:scale-105 ${
+                      width={800}
+                      height={600}
+                      className={`catalog-card__image absolute inset-0 ${
                         ALL_PRODUCTS.some((catalogProduct) => catalogProduct.id === p.id) ? '' : 'catalog-card__image--managed'
                       }`}
-                      loading="lazy"
+                      loading={index < 4 ? 'eager' : 'lazy'}
+                      fetchPriority={index < 4 ? 'high' : 'auto'}
                       decoding="async"
                       onError={(event) => handleImageFallback(event, getBikeImageFallback(p.category))}
                     />
@@ -6710,15 +7537,11 @@ export default function App() {
                     <span className="catalog-card__eyebrow">{p.category}</span>
                     <h3 className="catalog-card__title">{p.name}</h3>
                     <p className="catalog-card__description line-clamp-2">{p.description}</p>
-                    <div className="flex items-center gap-1.5 mb-2">
-                      <StarRating rating={p.rating} />
-                      <span className="text-[10px] text-gray-500">({p.reviews})</span>
-                    </div>
                     <div className="catalog-card__purchase mt-auto flex items-center justify-between gap-2">
                       <span className="flex flex-col">
                         {p.offerDiscount && p.originalPrice && <span className="text-xs text-gray-400 line-through">${p.originalPrice.toLocaleString('es-CO')}</span>}
-                        <span className="text-base font-black text-[#1A1A1A]">{p.priceLabel}</span>
-                        {p.offerDiscount && <span className="text-[10px] font-bold text-emerald-700">Oferta -{p.offerDiscount}%</span>}
+                        <span className="text-base font-black text-[#F8FAFC]">{p.priceLabel}</span>
+                        {p.offerDiscount && <span className="text-[10px] font-bold text-emerald-300">Oferta -{p.offerDiscount}%</span>}
                       </span>
                       <button
                         onClick={() => p.stock > 0 && addToCart(p)}
@@ -6735,6 +7558,7 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+                </div>
                 </div>
               ))}
             </div>
@@ -6856,52 +7680,6 @@ export default function App() {
         </div>
       </section>
 
-      {/* ─── REVIEWS ─────────────────────────────────────────────────────── */}
-      <section id="resenas" className="py-20 lg:py-28 bg-[#F4F4F5]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-14">
-            <span className="text-[#0D5C3A] text-xs font-bold tracking-[0.2em] uppercase block mb-3">Opiniones</span>
-            <h2 className="text-4xl lg:text-5xl font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Reseñas de Clientes</h2>
-            <p className="text-gray-500 mt-3 text-sm">Lo que dicen nuestros ciclistas sobre sus bicicletas</p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {publicReviews.map((r) => (
-              <div key={r.id} className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 flex flex-col gap-3">
-                <div className="flex items-center gap-0.5">
-                  {[1,2,3,4,5].map(s => (
-                    <svg key={s} className={`w-4 h-4 ${s <= r.rating ? 'fill-[#0D5C3A] text-[#0D5C3A]' : 'fill-gray-200 text-gray-200'}`} viewBox="0 0 20 20">
-                      <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                    </svg>
-                  ))}
-                </div>
-                <p className="text-gray-700 text-sm leading-relaxed italic">"{r.comment}"</p>
-                <div className="mt-auto flex items-center justify-between">
-                  <div>
-                    <p className="font-black text-[#1A1A1A] text-sm" style={{ fontFamily: 'Montserrat, sans-serif' }}>{r.author}</p>
-                    <p className="text-xs text-gray-400">{new Date(r.createdAt).toLocaleDateString('es-CO')}</p>
-                  </div>
-                  <div className="flex flex-col items-end gap-1">
-                    <span className="text-[10px] font-bold text-[#0D5C3A] bg-[#0D5C3A]/10 px-3 py-1 rounded-full">{r.productName}</span>
-                    {r.verifiedPurchase && <span className="text-[10px] font-bold text-emerald-700">Compra verificada</span>}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {!publicReviews.length && <p className="text-center text-gray-500 text-sm mt-8">Aún no hay reseñas aprobadas.</p>}
-          <ReviewForm
-            products={storeProducts}
-            user={currentUser}
-            onRequestLogin={() => setAuthModalOpen(true)}
-            onSubmit={async (review) => {
-              await apiRequest('/reviews', { method: 'POST', body: review })
-            }}
-          />
-        </div>
-      </section>
-
-      {/* ─── FOOTER ─────────────────────────────────────────────────────── */}
       <footer className="site-footer bg-[#1A1A1A] text-gray-400 pt-16 pb-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-10 mb-14">
@@ -6922,7 +7700,7 @@ export default function App() {
                   {col.links.map((l) => (
                     <li key={l}>
                       <button
-                        onClick={() => scrollTo(col.title === 'Explorar' || col.title === 'Servicios' ? 'productos' : 'resenas')}
+                        onClick={() => scrollTo(col.title === 'Servicios' ? 'servicios' : 'productos')}
                         className="site-footer__link text-sm hover:text-[#1A8A5A] transition-colors text-left"
                       >
                         {l}
@@ -6978,7 +7756,11 @@ export default function App() {
           else { setCheckoutOpen(true) }
         }}
       />
-      <ServiceModal service={selectedService} onClose={() => setSelectedService(null)} />
+      <ServiceModal
+        service={selectedService}
+        products={storeProducts}
+        onClose={() => setSelectedService(null)}
+      />
       <PartsModal
         key={selectedPartCategory?.title ?? 'closed'}
         category={selectedPartCategory}
@@ -7001,6 +7783,8 @@ export default function App() {
           }}
           onLogin={handleAuthSuccess}
           onOpenLegal={setLegalModal}
+          resetToken={passwordResetToken || undefined}
+          onPasswordResetComplete={() => setPasswordResetToken('')}
         />
       )}
       {ordersModalOpen && currentUser && <MyOrdersModal onClose={() => setOrdersModalOpen(false)} />}
