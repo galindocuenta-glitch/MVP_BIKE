@@ -1,5 +1,5 @@
 -- Esquema completo de BS Bike Store (instalación nueva).
--- Orden de ejecución:  1) 01_schema.sql   2) 02_seed.sql   3) pnpm run admin:create (en Backend/)
+-- Orden recomendado:  pnpm run db:init  y luego  pnpm run admin:create (en Backend/).
 -- Orden de tablas: users, products, orders, order_items, invoices, service_appointments.
 CREATE DATABASE IF NOT EXISTS bs_bike_store
   CHARACTER SET utf8mb4
@@ -12,146 +12,106 @@ DROP TABLE IF EXISTS chat_sessions;
 DROP TABLE IF EXISTS password_reset_tokens;
 
 CREATE TABLE IF NOT EXISTS users (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  name VARCHAR(120) NOT NULL,
-  email VARCHAR(190) NOT NULL UNIQUE,
-  password_hash VARCHAR(255) NOT NULL,
-  role ENUM('client', 'admin') NOT NULL DEFAULT 'client',
-  phone VARCHAR(30) NULL,
-  active BOOLEAN NOT NULL DEFAULT TRUE,
-  terms_accepted_at TIMESTAMP NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  wishlist_product_ids JSON NOT NULL DEFAULT (JSON_ARRAY()),
-  token_version INT UNSIGNED NOT NULL DEFAULT 0
+  id_user BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  name_user VARCHAR(120) NOT NULL,
+  email_user VARCHAR(190) NOT NULL UNIQUE,
+  password_hash_user VARCHAR(255) NOT NULL,
+  role_user ENUM('client', 'admin') NOT NULL DEFAULT 'client',
+  phone_user VARCHAR(30) NULL,
+  active_user BOOLEAN NOT NULL DEFAULT TRUE,
+  terms_accepted_at_user TIMESTAMP NULL,
+  created_at_user TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  wishlist_product_ids_user JSON NOT NULL DEFAULT (JSON_ARRAY()),
+  token_version_user INT UNSIGNED NOT NULL DEFAULT 0,
+  security_question_user VARCHAR(150) NULL,
+  security_answer_hash_user VARCHAR(255) NULL
 ) ENGINE=InnoDB;
 
--- También actualiza instalaciones existentes que todavía usan auth_version.
-SET @token_version_exists = (
-  SELECT COUNT(*)
-  FROM information_schema.columns
-  WHERE table_schema = DATABASE()
-    AND table_name = 'users'
-    AND column_name = 'token_version'
-);
-SET @add_token_version_sql = IF(
-  @token_version_exists = 0,
-  'ALTER TABLE users ADD COLUMN token_version INT UNSIGNED NOT NULL DEFAULT 0',
-  'SELECT 1'
-);
-PREPARE add_token_version_stmt FROM @add_token_version_sql;
-EXECUTE add_token_version_stmt;
-DEALLOCATE PREPARE add_token_version_stmt;
-
-SET @auth_version_exists = (
-  SELECT COUNT(*)
-  FROM information_schema.columns
-  WHERE table_schema = DATABASE()
-    AND table_name = 'users'
-    AND column_name = 'auth_version'
-);
-SET @migrate_auth_version_sql = IF(
-  @auth_version_exists > 0,
-  'UPDATE users SET token_version = GREATEST(token_version, auth_version) WHERE id > 0 AND token_version < auth_version',
-  'SELECT 1'
-);
-PREPARE migrate_auth_version_stmt FROM @migrate_auth_version_sql;
-EXECUTE migrate_auth_version_stmt;
-DEALLOCATE PREPARE migrate_auth_version_stmt;
-
-SET @drop_auth_version_sql = IF(
-  @auth_version_exists > 0,
-  'ALTER TABLE users DROP COLUMN auth_version',
-  'SELECT 1'
-);
-PREPARE drop_auth_version_stmt FROM @drop_auth_version_sql;
-EXECUTE drop_auth_version_stmt;
-DEALLOCATE PREPARE drop_auth_version_stmt;
-
 CREATE TABLE IF NOT EXISTS products (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  name VARCHAR(180) NOT NULL,
-  category VARCHAR(80) NOT NULL,
-  price BIGINT UNSIGNED NOT NULL,
-  stock INT UNSIGNED NOT NULL DEFAULT 0,
-  description TEXT NOT NULL,
-  image_url MEDIUMTEXT NULL,
-  gallery JSON NOT NULL,
-  specs JSON NOT NULL,
-  badge VARCHAR(80) NULL,
-  sold_count INT UNSIGNED NOT NULL DEFAULT 0,
-  active BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  INDEX idx_products_catalog (active, category, price),
-  INDEX idx_products_popular (active, sold_count)
+  id_product BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  name_products VARCHAR(180) NOT NULL,
+  category_products VARCHAR(80) NOT NULL,
+  price_products BIGINT UNSIGNED NOT NULL,
+  stock_products INT UNSIGNED NOT NULL DEFAULT 0,
+  description_products TEXT NOT NULL,
+  image_url_products MEDIUMTEXT NULL,
+  gallery_products JSON NOT NULL,
+  specs_products JSON NOT NULL,
+  badge_products VARCHAR(80) NULL,
+  sold_count_products INT UNSIGNED NOT NULL DEFAULT 0,
+  active_products BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at_products TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at_products TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_products_catalog (active_products, category_products, price_products),
+  INDEX idx_products_popular (active_products, sold_count_products)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS orders (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  user_id BIGINT UNSIGNED NOT NULL,
-  status ENUM('cart', 'pending', 'paid', 'fulfilled', 'cancelled') NOT NULL DEFAULT 'pending',
-  total BIGINT UNSIGNED NOT NULL DEFAULT 0,
-  shipping_name VARCHAR(120) NOT NULL DEFAULT '',
-  shipping_phone VARCHAR(30) NOT NULL DEFAULT '',
-  shipping_department VARCHAR(100) NOT NULL DEFAULT '',
-  shipping_city VARCHAR(100) NOT NULL DEFAULT '',
-  shipping_address VARCHAR(240) NOT NULL DEFAULT '',
-  shipping_notes VARCHAR(500) NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT,
-  INDEX idx_orders_user_status_date (user_id, status, created_at)
+  id_orders BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id_orders BIGINT UNSIGNED NOT NULL,
+  status_orders ENUM('cart', 'pending', 'paid', 'fulfilled', 'cancelled') NOT NULL DEFAULT 'pending',
+  total_orders BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  shipping_name_orders VARCHAR(120) NOT NULL DEFAULT '',
+  shipping_phone_orders VARCHAR(30) NOT NULL DEFAULT '',
+  shipping_department_orders VARCHAR(100) NOT NULL DEFAULT '',
+  shipping_city_orders VARCHAR(100) NOT NULL DEFAULT '',
+  shipping_address_orders VARCHAR(240) NOT NULL DEFAULT '',
+  shipping_notes_orders VARCHAR(500) NULL,
+  created_at_orders TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at_orders TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_orders_user FOREIGN KEY (user_id_orders) REFERENCES users(id_user) ON DELETE RESTRICT,
+  INDEX idx_orders_user_status_date (user_id_orders, status_orders, created_at_orders)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS order_items (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  order_id BIGINT UNSIGNED NOT NULL,
-  product_id BIGINT UNSIGNED NOT NULL,
-  product_name VARCHAR(180) NOT NULL,
-  unit_price BIGINT UNSIGNED NOT NULL,
-  quantity SMALLINT UNSIGNED NOT NULL,
-  CONSTRAINT fk_order_items_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
-  CONSTRAINT fk_order_items_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
-  CONSTRAINT chk_order_items_quantity CHECK (quantity > 0),
-  UNIQUE KEY uq_order_items_order_product (order_id, product_id),
-  INDEX idx_order_items_order (order_id),
-  INDEX idx_order_items_product_order (product_id, order_id)
+  id_order_items BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  order_id_order_items BIGINT UNSIGNED NOT NULL,
+  product_id_order_items BIGINT UNSIGNED NOT NULL,
+  product_name_order_items VARCHAR(180) NOT NULL,
+  unit_price_order_items BIGINT UNSIGNED NOT NULL,
+  quantity_order_items SMALLINT UNSIGNED NOT NULL,
+  CONSTRAINT fk_order_items_order FOREIGN KEY (order_id_order_items) REFERENCES orders(id_orders) ON DELETE CASCADE,
+  CONSTRAINT fk_order_items_product FOREIGN KEY (product_id_order_items) REFERENCES products(id_product) ON DELETE RESTRICT,
+  CONSTRAINT chk_order_items_quantity CHECK (quantity_order_items > 0),
+  UNIQUE KEY uq_order_items_order_product (order_id_order_items, product_id_order_items),
+  INDEX idx_order_items_order (order_id_order_items),
+  INDEX idx_order_items_product_order (product_id_order_items, order_id_order_items)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS invoices (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  order_id BIGINT UNSIGNED NOT NULL UNIQUE,
-  invoice_number VARCHAR(32) NOT NULL UNIQUE,
-  subtotal BIGINT UNSIGNED NOT NULL,
-  tax_rate DECIMAL(5,2) NOT NULL,
-  tax_amount BIGINT UNSIGNED NOT NULL,
-  total BIGINT UNSIGNED NOT NULL,
-  payment_method ENUM('cash') NOT NULL,
-  payment_point ENUM('efecty', 'baloto', 'superpagos', 'tienda') NOT NULL,
-  payment_status ENUM('pending', 'paid', 'failed', 'refunded') NOT NULL DEFAULT 'pending',
-  billing_name VARCHAR(120) NOT NULL,
-  billing_email VARCHAR(190) NOT NULL,
-  issued_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT fk_invoices_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT,
-  CONSTRAINT chk_invoices_total CHECK (subtotal + tax_amount = total),
-  INDEX idx_invoices_issued (issued_at)
+  id_invoices BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  order_id_invoices BIGINT UNSIGNED NOT NULL UNIQUE,
+  invoice_number_invoices VARCHAR(32) NOT NULL UNIQUE,
+  subtotal_invoices BIGINT UNSIGNED NOT NULL,
+  tax_rate_invoices DECIMAL(5,2) NOT NULL,
+  tax_amount_invoices BIGINT UNSIGNED NOT NULL,
+  total_invoices BIGINT UNSIGNED NOT NULL,
+  payment_method_invoices ENUM('cash') NOT NULL,
+  payment_point_invoices ENUM('efecty', 'baloto', 'superpagos', 'tienda') NOT NULL,
+  payment_status_invoices ENUM('pending', 'paid', 'failed', 'refunded') NOT NULL DEFAULT 'pending',
+  billing_name_invoices VARCHAR(120) NOT NULL,
+  billing_email_invoices VARCHAR(190) NOT NULL,
+  issued_at_invoices TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_invoices_order FOREIGN KEY (order_id_invoices) REFERENCES orders(id_orders) ON DELETE RESTRICT,
+  CONSTRAINT chk_invoices_total CHECK (subtotal_invoices + tax_amount_invoices = total_invoices),
+  INDEX idx_invoices_issued (issued_at_invoices)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS service_appointments (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  user_id BIGINT UNSIGNED NULL,
-  customer_name VARCHAR(120) NOT NULL,
-  phone VARCHAR(15) NOT NULL,
-  bike VARCHAR(120) NOT NULL,
-  service_name VARCHAR(120) NOT NULL,
-  service_type VARCHAR(80) NULL,
-  scheduled_at DATETIME NOT NULL,
-  status ENUM('pending', 'in_progress', 'completed', 'cancelled') NOT NULL DEFAULT 'pending',
-  observations VARCHAR(500) NOT NULL DEFAULT '',
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT fk_service_appointments_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT,
-  INDEX idx_service_appointments_user_schedule (user_id, scheduled_at),
-  INDEX idx_service_appointments_schedule (scheduled_at, status),
-  INDEX idx_service_appointments_status (status, scheduled_at)
+  id_service_appointments BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id_service_appointments BIGINT UNSIGNED NULL,
+  customer_name_service_appointments VARCHAR(120) NOT NULL,
+  phone_service_appointments VARCHAR(15) NOT NULL,
+  bike_service_appointments VARCHAR(120) NOT NULL,
+  service_name_service_appointments VARCHAR(120) NOT NULL,
+  service_type_service_appointments VARCHAR(80) NULL,
+  scheduled_at_service_appointments DATETIME NOT NULL,
+  status_service_appointments ENUM('pending', 'in_progress', 'completed', 'cancelled') NOT NULL DEFAULT 'pending',
+  observations_service_appointments VARCHAR(500) NOT NULL DEFAULT '',
+  created_at_service_appointments TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at_service_appointments TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_service_appointments_user FOREIGN KEY (user_id_service_appointments) REFERENCES users(id_user) ON DELETE RESTRICT,
+  INDEX idx_service_appointments_user_schedule (user_id_service_appointments, scheduled_at_service_appointments),
+  INDEX idx_service_appointments_schedule (scheduled_at_service_appointments, status_service_appointments),
+  INDEX idx_service_appointments_status (status_service_appointments, scheduled_at_service_appointments)
 ) ENGINE=InnoDB;

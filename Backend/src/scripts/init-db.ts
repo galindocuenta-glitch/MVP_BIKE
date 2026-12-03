@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import mysql from 'mysql2/promise'
+import { migrateColumnNames } from '../migrate-column-names.js'
 
 const database = process.env.DB_NAME ?? 'bs_bike_store'
 if (database !== 'bs_bike_store') {
@@ -31,11 +32,14 @@ const connection = await mysql.createConnection({
 })
 
 try {
-  for (const file of ['01_schema.sql', '02_seed.sql']) {
-    const sql = await readFile(resolve(projectRoot, 'SQL', file), 'utf8')
-    await connection.query(sql)
-    console.log(`${file}: ejecutado correctamente.`)
-  }
+  const schema = await readFile(resolve(projectRoot, 'SQL', '01_schema.sql'), 'utf8')
+  await connection.query(schema)
+  console.log('01_schema.sql: ejecutado correctamente.')
+  await migrateColumnNames(connection)
+  console.log('Nombres de columnas: migrados correctamente.')
+  const seed = await readFile(resolve(projectRoot, 'SQL', '02_seed.sql'), 'utf8')
+  await connection.query(seed)
+  console.log('02_seed.sql: ejecutado correctamente.')
   console.log('Base de datos bs_bike_store lista para iniciar la API.')
 } finally {
   await connection.end()

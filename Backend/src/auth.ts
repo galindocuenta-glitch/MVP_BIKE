@@ -75,7 +75,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   }
 
   void pool.execute<AccountRow[]>(
-    'SELECT id, name, email, role, active, token_version FROM users WHERE id = ? LIMIT 1',
+    'SELECT id_user AS id, name_user AS name, email_user AS email, role_user AS role, active_user AS active, token_version_user AS token_version FROM users WHERE id_user = ? LIMIT 1',
     [session.user.id],
   ).then(([rows]) => {
     const account = rows[0]
@@ -116,7 +116,7 @@ export function optionalAuth(req: Request, res: Response, next: NextFunction): v
   }
 
   void pool.execute<AccountRow[]>(
-    'SELECT id, name, email, role, active, token_version FROM users WHERE id = ? LIMIT 1',
+    'SELECT id_user AS id, name_user AS name, email_user AS email, role_user AS role, active_user AS active, token_version_user AS token_version FROM users WHERE id_user = ? LIMIT 1',
     [session.user.id],
   ).then(([rows]) => {
     const account = rows[0]

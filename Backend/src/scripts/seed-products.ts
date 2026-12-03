@@ -121,10 +121,14 @@ try {
   } else {
     for (const product of products) {
       await pool.execute(
-        `INSERT INTO products (id, name, category, price, stock, description, image_url, gallery, specs, badge, active)
+        `INSERT INTO products (id_product, name_products, category_products, price_products, stock_products,
+          description_products, image_url_products, gallery_products, specs_products, badge_products, active_products)
          VALUES (?, ?, ?, ?, ?, ?, ?, JSON_ARRAY(), JSON_ARRAY(), ?, TRUE)
-         ON DUPLICATE KEY UPDATE name = VALUES(name), category = VALUES(category), price = VALUES(price),
-           description = VALUES(description), image_url = COALESCE(VALUES(image_url), image_url), badge = VALUES(badge), active = TRUE`,
+         ON DUPLICATE KEY UPDATE name_products = VALUES(name_products),
+           category_products = VALUES(category_products), price_products = VALUES(price_products),
+           description_products = VALUES(description_products),
+           image_url_products = COALESCE(VALUES(image_url_products), image_url_products),
+           badge_products = VALUES(badge_products), active_products = TRUE`,
         [product.id, product.name, product.category, product.price, product.stock, product.description, product.imageUrl ?? null, product.badge],
       )
     }

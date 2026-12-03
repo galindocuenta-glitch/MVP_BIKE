@@ -28,14 +28,14 @@ export async function ensureInitialAdmin(): Promise<void> {
   const config = parsed.data
   const email = config.ADMIN_EMAIL.toLowerCase()
   try {
-    const [rows] = await pool.execute<(RowDataPacket & { role: string })[]>('SELECT role FROM users WHERE email = ? LIMIT 1', [email])
+    const [rows] = await pool.execute<(RowDataPacket & { role: string })[]>('SELECT role_user AS role FROM users WHERE email_user = ? LIMIT 1', [email])
     if (rows[0]) {
       console.log(`Administrador inicial: ${email} ya existe (rol ${rows[0].role}); no se modificó.`)
       return
     }
     const passwordHash = await bcrypt.hash(config.ADMIN_PASSWORD, 12)
     await pool.execute(
-      'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)',
+      'INSERT INTO users (name_user, email_user, password_hash_user, role_user) VALUES (?, ?, ?, ?)',
       [config.ADMIN_NAME, email, passwordHash, 'admin'],
     )
     console.log(`Administrador inicial creado: ${email}`)

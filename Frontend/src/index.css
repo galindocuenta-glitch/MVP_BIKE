@@ -48,6 +48,9 @@ body {
   background: var(--page-bg);
   transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
 }
+#root img {
+  max-width: 100%;
+}
 .app-shell {
   background-color: var(--page-bg);
   color: var(--text-primary);
@@ -110,11 +113,6 @@ input, select, textarea { color: var(--text-primary); background-color: var(--su
 .admin-sidebar__exit:hover {
   color: #ffffff !important;
 }
-.service-section__title { color: #ffffff !important; }
-.service-section__description { color: #cbd5e1 !important; }
-.service-section__accent { color: #6ee7b7 !important; }
-.service-section .group:hover .service-section__accent { color: #ffffff !important; }
-
 .store-hero {
   position: relative;
   isolation: isolate;
@@ -178,7 +176,7 @@ input, select, textarea { color: var(--text-primary); background-color: var(--su
   position: relative;
   z-index: 10;
   padding-top: clamp(7rem, 15svh, 12rem);
-  padding-bottom: clamp(9rem, 18svh, 13rem);
+  padding-bottom: clamp(11.5rem, 22svh, 15.5rem);
 }
 .store-hero__eyebrow {
   color: var(--hero-accent, #00e676);
@@ -349,16 +347,6 @@ input, select, textarea { color: var(--text-primary); background-color: var(--su
 .payment-processing-ring {
   animation: transitionSpinner 1.8s linear infinite;
 }
-.service-section .group {
-  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.12);
-  transition: transform 0.28s ease, border-color 0.28s ease, background-color 0.28s ease, box-shadow 0.28s ease;
-}
-.service-section .group:hover {
-  transform: translateY(-4px);
-  border-color: rgba(110, 231, 183, 0.42);
-  background-color: rgba(16, 185, 129, 0.07);
-  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.22), 0 0 18px rgba(16, 185, 129, 0.05);
-}
 
 @keyframes contentRise {
   from { opacity: 0; translate: 0 14px; }
@@ -389,6 +377,8 @@ input, select, textarea { color: var(--text-primary); background-color: var(--su
 
 /* Sharp, vivid images globally */
 img {
+  max-width: 100%;
+  height: auto;
   filter: contrast(1.08) saturate(1.18) brightness(1.02);
   image-rendering: -webkit-optimize-contrast;
 }
@@ -495,7 +485,8 @@ img {
 }
 .parts-card__media {
   position: relative;
-  height: 200px;
+  width: 100%;
+  aspect-ratio: 4 / 3;
   flex: none;
   overflow: hidden;
   border-radius: 16px 16px 0 0;
@@ -506,7 +497,9 @@ img {
   object-position: center;
 }
 .parts-modal__header {
-  min-height: 12rem;
+  width: 100%;
+  height: clamp(10rem, 36vw, 12rem);
+  min-height: 10rem;
 }
 .parts-modal__product-grid {
   align-items: stretch;
@@ -516,7 +509,8 @@ img {
   min-height: 100%;
 }
 .parts-modal__product-media {
-  height: 190px;
+  width: 100%;
+  aspect-ratio: 4 / 3;
 }
 .parts-modal__product-image {
   inset: 0;
@@ -549,16 +543,6 @@ img {
   border-radius: 0 !important;
   background: transparent !important;
   transition: transform 0.5s ease;
-}
-/* Administrator-created products often use isolated product shots instead of
-   landscape photography. Keep their entire bicycle visible in the same 4:3
-   card frame, with a consistent safe margin instead of cropping it. */
-.catalog-card__image--managed {
-  box-sizing: border-box;
-  padding: 14px;
-  object-fit: contain;
-  object-position: center;
-  background: #f8fafc !important;
 }
 .catalog-card__content {
   display: flex;
@@ -605,23 +589,6 @@ img {
 
 .admin-content-card {
   animation: adminFadeIn 0.28s ease both;
-}
-table.admin-appointments-table tbody td,
-table.admin-appointments-table tbody td *:not(select):not(option) {
-  color: #1f2937 !important;
-  font-weight: 500;
-  opacity: 1 !important;
-}
-table.admin-appointments-table thead th {
-  color: #374151 !important;
-  opacity: 1 !important;
-}
-[data-admin-theme="dark"] table.admin-appointments-table tbody td,
-[data-admin-theme="dark"] table.admin-appointments-table tbody td *:not(select):not(option) {
-  color: #e5e7eb !important;
-}
-[data-admin-theme="dark"] table.admin-appointments-table thead th {
-  color: #d1d5db !important;
 }
 .admin-dashboard-card {
   transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
@@ -735,8 +702,8 @@ table.admin-appointments-table thead th {
 
   .catalog-section .catalog-card__content { padding: 1rem; }
   .catalog-card__media { aspect-ratio: 4 / 3; }
-  .catalog-card__purchase { align-items: stretch; flex-direction: column; }
-  .catalog-card__add-button { width: 100%; min-height: 3rem; white-space: normal; }
+
+  .catalog-card__add-button { min-height: 2.75rem; white-space: normal; }
   .catalog-sort { width: 100%; margin-left: 0; justify-content: space-between; }
   .catalog-sort select { max-width: 62%; }
   .catalog-price-filters { align-items: stretch; }
@@ -1106,53 +1073,6 @@ table.admin-appointments-table thead th {
 .parts-category-card:hover .parts-card__media::after { opacity: 1; }
 .parts-category-card:hover { transform: translateY(-6px); }
 
-/* Tarjetas de servicio */
-.service-card { position: relative; overflow: hidden; }
-.service-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), rgba(0, 230, 118, 0.13), transparent 45%);
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  pointer-events: none;
-}
-.service-card:hover::before { opacity: 1; }
-.service-card__icon {
-  display: inline-flex;
-  transition: transform 0.5s var(--ease-out-brand);
-}
-.service-card:hover .service-card__icon { transform: translateY(-4px) rotate(-10deg) scale(1.12); }
-.service-card__cta svg { transition: transform 0.25s ease; }
-.service-card:hover .service-card__cta svg { transform: translateX(4px); }
-
-/* Banner CTA del taller: degradado vivo */
-.service-banner {
-  position: relative;
-  overflow: hidden;
-  background: linear-gradient(115deg, #0a4a2f, #0D5C3A 40%, #1A8A5A 70%, #0D5C3A) !important;
-  background-size: 220% 220% !important;
-  animation: brandGradient 9s ease-in-out infinite;
-}
-.service-banner::after {
-  content: '';
-  position: absolute;
-  right: -60px;
-  top: -60px;
-  width: 220px;
-  height: 220px;
-  border-radius: 9999px;
-  border: 28px solid rgba(255, 255, 255, 0.06);
-  animation: spinSlow 18s linear infinite;
-  pointer-events: none;
-}
-.service-banner > * { position: relative; z-index: 1; }
-@keyframes brandGradient {
-  0%, 100% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-}
-@keyframes spinSlow { to { transform: rotate(360deg); } }
 
 /* Footer */
 .site-footer__link { position: relative; }
@@ -1331,7 +1251,7 @@ table.admin-appointments-table thead th {
 @media (prefers-reduced-motion: reduce) {
   .reveal-ready [data-reveal] { opacity: 1 !important; transform: none !important; }
   .brand-shine::before, .store-hero__pulse::after, .admin-notification__dot::after,
-  .service-banner, .service-banner::after, .store-hero__scroll span { animation: none !important; }
+  .store-hero__scroll span { animation: none !important; }
   .admin-dashboard-card::before { transform: scaleX(1); }
 }
 
@@ -1905,4 +1825,381 @@ table.admin-appointments-table thead th {
 
 @media (max-width: 640px) {
   .catalog-results { width: 100%; }
+}
+
+/* ─── Animación de entrada al panel de administración ─── */
+.admin-intro {
+  background: radial-gradient(circle at 50% 40%, #127a4d 0%, #0D5C3A 45%, #062b1b 100%);
+  animation: adminIntroOut 1.9s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+.admin-intro__glow {
+  position: absolute;
+  width: 140vmax;
+  height: 140vmax;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0deg, rgba(110, 231, 183, 0.18) 60deg, transparent 140deg);
+  animation: transitionSpinner 2.4s linear infinite;
+}
+.admin-intro__badge { animation: adminIntroPop 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both; }
+.admin-intro__icon rect { transform-origin: center; transform-box: fill-box; animation: adminIntroTile 0.5s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.admin-intro__icon rect:nth-child(1) { animation-delay: 0.3s; }
+.admin-intro__icon rect:nth-child(2) { animation-delay: 0.4s; }
+.admin-intro__icon rect:nth-child(3) { animation-delay: 0.5s; }
+.admin-intro__icon rect:nth-child(4) { animation-delay: 0.6s; }
+.admin-intro__eyebrow { animation: adminIntroRise 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.35s both; }
+.admin-intro__title { animation: adminIntroRise 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.45s both; }
+.admin-intro__bar { animation: adminIntroRise 0.5s ease 0.55s both; }
+.admin-intro__bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #6ee7b7;
+  transform-origin: left;
+  animation: adminIntroProgress 1s cubic-bezier(0.65, 0, 0.35, 1) 0.6s both;
+}
+.admin-panel--enter { animation: adminPanelIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) 1.2s both; }
+
+@keyframes adminIntroOut {
+  0%, 78% { opacity: 1; clip-path: circle(150% at 50% 50%); }
+  100% { opacity: 0; clip-path: circle(0% at 50% 50%); }
+}
+@keyframes adminIntroPop {
+  from { opacity: 0; transform: scale(0.4) rotate(-12deg); }
+  to { opacity: 1; transform: scale(1) rotate(0); }
+}
+@keyframes adminIntroTile {
+  from { opacity: 0; transform: scale(0); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes adminIntroRise {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes adminIntroProgress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes adminPanelIn {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-intro { animation: adminIntroFade 0.6s ease both; }
+  .admin-intro__glow { display: none; }
+  .admin-intro *, .admin-intro__icon rect { animation: none !important; }
+  .admin-panel--enter { animation: none; }
+  @keyframes adminIntroFade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+}
+
+/* ─── Fondo único e interactivo para catálogo + repuestos ─── */
+/* ─── Fondo "noche andina": catálogo + repuestos en un solo lienzo ─── */
+.store-canvas {
+  --spot-x: 50%;
+  --spot-y: 30%;
+  /* Paleta local: los componentes basados en variables se adaptan solos */
+  --surface: #121a17;
+  --surface-raised: rgba(255, 255, 255, 0.06);
+  --surface-hover: rgba(255, 255, 255, 0.1);
+  --border-subtle: rgba(255, 255, 255, 0.1);
+  --text-primary: #f5f7f4;
+  --text-secondary: #a8b5ae;
+  --accent-strong: #6ee7b7;
+  --accent-soft: #34d399;
+  --card-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.7);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: var(--text-primary);
+  background-color: #08110e;
+  background-image:
+    /* curvas de nivel, como un mapa de la cordillera */
+    repeating-radial-gradient(ellipse 120% 80% at 12% -10%, transparent 0 46px, rgba(255, 255, 255, 0.028) 46px 47px),
+    repeating-radial-gradient(ellipse 90% 70% at 105% 70%, transparent 0 58px, rgba(255, 255, 255, 0.022) 58px 59px),
+    /* auroras de color */
+    radial-gradient(55rem 38rem at 8% 4%, rgba(16, 185, 129, 0.22), transparent 65%),
+    radial-gradient(48rem 34rem at 96% 48%, rgba(13, 92, 58, 0.32), transparent 65%),
+    radial-gradient(40rem 26rem at 30% 100%, rgba(234, 179, 8, 0.07), transparent 70%),
+    linear-gradient(180deg, #07100d 0%, #0a1612 45%, #08110e 100%);
+}
+.store-canvas__spot {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(32rem circle at var(--spot-x) var(--spot-y), rgba(52, 211, 153, 0.14), transparent 62%);
+  transition: opacity 0.5s ease;
+}
+/* las curvas de nivel se iluminan cerca del cursor */
+.store-canvas__spot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    repeating-radial-gradient(ellipse 120% 80% at 12% -10%, transparent 0 46px, rgba(110, 231, 183, 0.22) 46px 47px),
+    repeating-radial-gradient(ellipse 90% 70% at 105% 70%, transparent 0 58px, rgba(110, 231, 183, 0.16) 58px 59px);
+  -webkit-mask-image: radial-gradient(16rem circle at var(--spot-x) var(--spot-y), #000, transparent 72%);
+  mask-image: radial-gradient(16rem circle at var(--spot-x) var(--spot-y), #000, transparent 72%);
+}
+.store-canvas.is-pointer-active .store-canvas__spot { opacity: 1; }
+.store-canvas__section,
+.store-canvas .catalog-section,
+.dark .store-canvas .catalog-section {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+}
+.store-canvas #repuestos::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: min(72rem, calc(100% - 2rem));
+  height: 1px;
+  transform: translateX(-50%);
+  background: linear-gradient(90deg, transparent, rgba(110, 231, 183, 0.35), transparent);
+}
+/* Colores fijos de Tailwind adaptados al fondo oscuro */
+.store-canvas .text-\[\#1A1A1A\] { color: var(--text-primary) !important; }
+.store-canvas .text-gray-500, .store-canvas .text-gray-400 { color: var(--text-secondary) !important; }
+.store-canvas .text-\[\#0D5C3A\] { color: var(--accent-strong) !important; }
+.store-canvas .catalog-price-filters {
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.035) !important;
+  backdrop-filter: blur(6px);
+}
+.store-canvas .catalog-sort select {
+  border-color: var(--border-subtle) !important;
+  background-color: #121a17 !important;
+  color: var(--text-primary) !important;
+}
+.store-canvas .catalog-preset.is-active { background: #10b981; border-color: #10b981; color: #04140d; }
+.store-canvas .catalog-stock-toggle input:checked + .catalog-stock-toggle__track { background: #10b981; }
+.store-canvas .product-card__inner.catalog-card {
+  background: #111816;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+.store-canvas h2 {
+  background: linear-gradient(100deg, #ffffff 0%, #d1fae5 60%, #6ee7b7 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+}
+
+/* ─── Tarjetas del catálogo ─── */
+.catalog-card__description { min-height: 3em; }
+.catalog-card__price-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.catalog-card__price {
+  color: #f8fafc;
+  font-family: 'Montserrat', sans-serif;
+  font-size: 1.15rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+}
+.catalog-card__subtotal {
+  color: #6ee7b7;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  animation: badgePop 0.35s var(--ease-out-brand) both;
+}
+.catalog-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.catalog-card__actions .catalog-card__add-button { min-width: 0; }
+.product-card__inner .catalog-card__media::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 30%;
+  background: linear-gradient(to top, rgba(20, 20, 20, 0.45), transparent);
+  pointer-events: none;
+}
+.product-card__inner .catalog-card__image { transition: transform 0.6s var(--ease-out-brand, ease); }
+.product-card__inner:hover .catalog-card__image { transform: scale(1.06); }
+
+/* ─── Selector de cantidad ─── */
+.qty-stepper {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1.5px solid #0D5C3A;
+  border-radius: 9999px;
+  background: #fff;
+}
+.qty-stepper button {
+  display: flex;
+  width: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  color: #0D5C3A;
+  font-size: 1.1rem;
+  font-weight: 700;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+.qty-stepper button:hover:not(:disabled) { background: rgba(13, 92, 58, 0.1); }
+.qty-stepper button:disabled { color: #cbd5e1; cursor: not-allowed; }
+.qty-stepper input {
+  width: 2.75rem;
+  border: 0;
+  border-inline: 1px solid rgba(13, 92, 58, 0.2);
+  background: transparent;
+  color: #1A1A1A;
+  font-weight: 800;
+  text-align: center;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.qty-stepper input::-webkit-outer-spin-button,
+.qty-stepper input::-webkit-inner-spin-button { margin: 0; -webkit-appearance: none; }
+.qty-stepper input:focus { outline: none; background: rgba(13, 92, 58, 0.06); }
+.qty-stepper--md { height: 2.75rem; }
+.qty-stepper--sm { height: 2.75rem; }
+.qty-stepper--sm button { width: 2rem; }
+.qty-stepper--sm input { width: 2rem; font-size: 0.85rem; }
+/* Dentro de la tarjeta oscura del catálogo */
+.product-card__inner .qty-stepper {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+}
+.product-card__inner .qty-stepper button { color: #e2e8f0; }
+.product-card__inner .qty-stepper button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
+.product-card__inner .qty-stepper button:disabled { color: rgba(255, 255, 255, 0.25); }
+.product-card__inner .qty-stepper input { border-color: rgba(255, 255, 255, 0.14); color: #f8fafc; }
+.dark .qty-stepper { background: var(--surface-raised); border-color: #34d399; }
+.dark .qty-stepper input { color: var(--text-primary); }
+.dark .qty-stepper button { color: #6ee7b7; }
+
+@media (prefers-reduced-motion: reduce) {
+  .store-canvas__spot { display: none; }
+  .product-card__inner:hover .catalog-card__image { transform: none; }
+}
+
+/* ─── Hero: homenaje al ciclismo colombiano ─── */
+.colombia-flag {
+  display: inline-flex;
+  flex: none;
+  flex-direction: column;
+  width: 1.5rem;
+  height: 1rem;
+  overflow: hidden;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+.colombia-flag span:nth-child(1) { flex: 2; background: #fcd116; }
+.colombia-flag span:nth-child(2) { flex: 1; background: #003893; }
+.colombia-flag span:nth-child(3) { flex: 1; background: #ce1126; }
+.colombia-flag--sm { width: 1.1rem; height: 0.75rem; border-radius: 2px; }
+
+.legends-ticker {
+  overflow: hidden;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+.legends-ticker__track {
+  display: flex;
+  width: max-content;
+  animation: legendsMarquee 55s linear infinite;
+}
+.legends-ticker:hover .legends-ticker__track { animation-play-state: paused; }
+.legends-ticker__list {
+  display: flex;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.legends-ticker__list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.7rem 1.75rem;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.legends-ticker__list strong { color: #fff; font-weight: 800; }
+@keyframes legendsMarquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .legends-ticker__track { animation: none; }
+  .legends-ticker { overflow-x: auto; }
+}
+
+/* ─── Hero: diapositivas de leyendas intercaladas con las bicicletas ─── */
+.hero__slide--leyenda img {
+  filter: saturate(0.9) contrast(1.05) !important;
+}
+.hero-legend-caption {
+  position: absolute;
+  right: max(1.5rem, calc((100vw - 80rem) / 2 + 2rem));
+  bottom: 10.5rem;
+  z-index: 3;
+  max-width: 24rem;
+  color: #fff;
+  text-align: right;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
+}
+.hero-legend-caption__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #fcd116;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.hero-legend-caption__name {
+  margin-top: 0.35rem;
+  font-family: 'Montserrat', sans-serif;
+  font-size: clamp(1.6rem, 2.6vw, 2.4rem);
+  font-weight: 900;
+  line-height: 1.1;
+}
+.hero-legend-caption__achievement {
+  margin-top: 0.35rem;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.hero-legend-caption__credit {
+  margin-top: 0.6rem;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 0.62rem;
+}
+@media (max-width: 1023px) {
+  .hero-legend-caption { max-width: 18rem; }
+  .hero-legend-caption__achievement { display: none; }
+}
+@media (max-width: 767px) {
+  .hero-legend-caption { top: 5.5rem; bottom: auto; right: 1rem; max-width: 14rem; }
+  .hero-legend-caption__name { font-size: 1.15rem; }
+  .hero-legend-caption__eyebrow { font-size: 0.55rem; letter-spacing: 0.1em; }
+}
+/* El oscurecido va dentro de cada diapositiva (debajo del pie de foto) */
+.store-hero__overlay { display: none; }
+.hero__slide::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at center, transparent 12%, rgba(0, 0, 0, 0.28) 100%),
+    linear-gradient(to top, rgba(0, 0, 0, 0.85), var(--hero-overlay, rgba(0, 0, 0, 0.55)) 50%, rgba(0, 0, 0, 0.6));
 }

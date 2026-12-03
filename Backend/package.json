@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "db:init": "tsx src/scripts/init-db.ts",
+    "db:migrate-columns": "tsx src/scripts/migrate-columns.ts",
     "admin:create": "tsx src/scripts/create-admin.ts",
     "catalog:seed": "tsx src/scripts/seed-products.ts"
   },

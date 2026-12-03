@@ -12,7 +12,7 @@ const config = z.object({
 try {
   const passwordHash = await bcrypt.hash(config.ADMIN_PASSWORD, 12)
   await pool.execute(
-    'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name), password_hash = VALUES(password_hash), role = VALUES(role)',
+    'INSERT INTO users (name_user, email_user, password_hash_user, role_user) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE name_user = VALUES(name_user), password_hash_user = VALUES(password_hash_user), role_user = VALUES(role_user)',
     [config.ADMIN_NAME, config.ADMIN_EMAIL.toLowerCase(), passwordHash, 'admin'],
   )
   console.log(`Administrador configurado: ${config.ADMIN_EMAIL.toLowerCase()}`)

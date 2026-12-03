@@ -1,5 +1,5 @@
 -- Semilla de datos de BS Bike Store.
--- Ejecutar DESPUÉS de 01_schema.sql:  mysql -u root -p < SQL/01_schema.sql  y luego  mysql -u root -p < SQL/02_seed.sql
+-- Ejecutar después de pnpm run db:init desde Backend/; ese comando migra las columnas antes de cargar el catálogo.
 -- Es repetible: si el producto ya existe actualiza sus datos pero conserva el stock actual.
 -- El administrador NO va aquí (llevaría una contraseña): se crea con  pnpm run admin:create  desde Backend/.
 -- Generada desde ALL_PRODUCTS (Frontend/src/App.tsx): 24 productos.
@@ -8,7 +8,8 @@ USE bs_bike_store;
 
 START TRANSACTION;
 
-INSERT INTO products (id, name, category, price, stock, description, image_url, gallery, specs, badge, active) VALUES
+INSERT INTO products (id_product, name_products, category_products, price_products, stock_products,
+  description_products, image_url_products, gallery_products, specs_products, badge_products, active_products) VALUES
   (1, 'SANTA CRUZ V10 DH', 'Todo Terreno', 34500000, 8, 'La Santa Cruz V10 DH es una bicicleta de descenso de competición diseñada para ofrecer velocidad, control y estabilidad en los terrenos más exigentes.', NULL, JSON_ARRAY(), JSON_ARRAY(), 'premium', TRUE),
   (2, 'CANYON SENDER CFR', 'Todo Terreno', 25500000, 5, 'La Canyon Sender CFR es una bicicleta de downhill orientada a la competición, creada para mantener precisión y control a alta velocidad.', NULL, JSON_ARRAY(), JSON_ARRAY(), 'Premium', TRUE),
   (3, 'SCOTT GAMBLER TUNED 900', 'Todo Terreno', 29500000, 6, 'La Scott Gambler Tuned 900 es una bicicleta de descenso de alto rendimiento, desarrollada para afrontar circuitos técnicos y grandes impactos.', NULL, JSON_ARRAY(), JSON_ARRAY(), 'Nuevo', TRUE),
@@ -34,12 +35,12 @@ INSERT INTO products (id, name, category, price, stock, description, image_url, 
   (24, 'GW SHADOW 12', 'Infantil', 380000, 16, 'La GW Shadow es una bicicleta infantil perfecta para los primeros pedales. Con diseño deportivo y colores llamativos, incluye ruedas de apoyo, timbre, reflectores y todo lo que un niño necesita para comenzar a pedalear de manera segura.', NULL, JSON_ARRAY(), JSON_ARRAY(), NULL, TRUE),
   (25, 'JEEP MANASLU 20', 'Infantil', 590000, 9, 'La JEEP Manaslu 20 es el siguiente paso en la línea JEEP infantil. Para niños más grandes que ya pedalean con confianza, con rin de 20 pulgadas, múltiples velocidades y frenos sólidos para mayor independencia.', NULL, JSON_ARRAY(), JSON_ARRAY(), NULL, TRUE)
 ON DUPLICATE KEY UPDATE
-  name = VALUES(name),
-  category = VALUES(category),
-  price = VALUES(price),
-  description = VALUES(description),
-  image_url = COALESCE(VALUES(image_url), products.image_url),
-  badge = VALUES(badge),
-  active = TRUE;
+  name_products = VALUES(name_products),
+  category_products = VALUES(category_products),
+  price_products = VALUES(price_products),
+  description_products = VALUES(description_products),
+  image_url_products = COALESCE(VALUES(image_url_products), products.image_url_products),
+  badge_products = VALUES(badge_products),
+  active_products = TRUE;
 
 COMMIT;

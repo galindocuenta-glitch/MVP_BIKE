@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useId } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { useGSAP } from '@gsap/react'
 import { gsap } from 'gsap'
@@ -47,6 +47,12 @@ import {
 } from './order-queues'
 import { jsPDF } from 'jspdf'
 import { downloadReportPdf } from './report-pdf'
+import fotoNairoQuintana from './assets/leyendas/nairo-quintana.jpg'
+import fotoMarianaPajon from './assets/leyendas/mariana-pajon.jpg'
+import fotoEganBernal from './assets/leyendas/egan-bernal.jpg'
+import fotoRigobertoUran from './assets/leyendas/rigoberto-uran.jpg'
+import fotoEstebanChaves from './assets/leyendas/esteban-chaves.jpg'
+import fotoCarlosRamirez from './assets/leyendas/carlos-ramirez.jpg'
 
 let cartAudioContext: AudioContext | null = null
 gsap.registerPlugin(useGSAP, ScrollTrigger)
@@ -54,6 +60,10 @@ gsap.registerPlugin(useGSAP, ScrollTrigger)
 type HeroCarouselDirection = 'izquierda' | 'derecha' | 'alternada'
 type CatalogAnimationVariant = 'tarjeta' | 'imagen' | 'tarjeta+imagen'
 type CatalogScrollMode = 'toggleActions' | 'scrub'
+
+const MAX_PASSWORD_CHARACTERS = 72
+const MAX_PRODUCT_STOCK = 1_000
+const MAX_PRODUCT_STOCK_CHARACTERS = String(MAX_PRODUCT_STOCK).length
 
 const CONFIG = {
   colores: {
@@ -196,11 +206,6 @@ function handleDigitsOnlyKeyDown(event: React.KeyboardEvent<HTMLInputElement>): 
 
 function digitsOnly(value: string): string {
   return value.replace(/\D/g, '')
-}
-
-function formatAppointmentDate(value: string): string {
-  const date = new Date(`${value.replace(' ', 'T')}Z`)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('es-CO')
 }
 
 // ─── Gallery URLs (Unsplash) ─────────────────────────────────────────────────
@@ -428,7 +433,7 @@ function BSLogo({ size = 48, dark = false, withBackground = true }: { size?: num
       ref={logoRef}
       src={logoImg}
       alt="BS Bike Store"
-      style={{ height: size, width: size, objectFit: 'contain', flexShrink: 0 }}
+      style={{ height: 'auto', width: size, maxWidth: '100%', aspectRatio: '1 / 1', objectFit: 'contain', flexShrink: 0 }}
     />
   )
 }
@@ -486,10 +491,9 @@ interface AdminClientOrder {
 const NAV_LINKS = [
   { label: 'Bicicletas', section: 'productos' },
   { label: 'Repuestos y Partes', section: 'repuestos' },
-  { label: 'Taller y Servicios', section: 'servicios' },
 ]
 
-type NavMenuLink = { label: string; section: string; category?: string }
+type NavMenuLink = { label: string; section: string; category?: string; partCategory?: string }
 type NavMenuContent = {
   columns: { heading: string; links: NavMenuLink[] }[]
   featured: { eyebrow: string; title: string; description: string; link: NavMenuLink }
@@ -519,40 +523,22 @@ const NAV_MENU_CONTENT: Record<string, NavMenuContent> = {
   'Repuestos y Partes': {
     columns: [
       { heading: 'Componentes', links: [
-        { label: 'Llantas y rines', section: 'repuestos' },
-        { label: 'Sillines y cockpit', section: 'repuestos' },
-        { label: 'Transmisión y frenos', section: 'repuestos' },
+        { label: 'Llantas y rines', section: 'repuestos', partCategory: 'Llantas y Rines' },
+        { label: 'Sillines y cockpit', section: 'repuestos', partCategory: 'Sillines y Cockpit' },
+        { label: 'Transmisión', section: 'repuestos', partCategory: 'Transmisión' },
+        { label: 'Frenos', section: 'repuestos', partCategory: 'Frenos' },
       ] },
-      { heading: 'Ayuda para elegir', links: [
+      { heading: 'Más repuestos', links: [
+        { label: 'Suspensión', section: 'repuestos', partCategory: 'Suspensión' },
+        { label: 'Componentes eléctricos', section: 'repuestos', partCategory: 'Componentes Eléctricos' },
         { label: 'Ver todos los repuestos', section: 'repuestos' },
-        { label: 'Asesoría de compatibilidad', section: 'repuestos' },
       ] },
     ],
     featured: {
-      eyebrow: '¿No sabes cuál necesitas?',
-      title: 'Te ayudamos a elegir',
-      description: 'Nuestro equipo revisa la compatibilidad de cada pieza.',
+      eyebrow: 'Componentes para tu bicicleta',
+      title: 'Explora los repuestos',
+      description: 'Encuentra llantas, transmisión, frenos y otros componentes.',
       link: { label: 'Ver repuestos', section: 'repuestos' },
-    },
-  },
-  'Taller y Servicios': {
-    columns: [
-      { heading: 'Mantenimiento', links: [
-        { label: 'Mantenimiento preventivo', section: 'servicios' },
-        { label: 'Ajuste y puesta a punto', section: 'servicios' },
-        { label: 'Diagnóstico mecánico', section: 'servicios' },
-      ] },
-      { heading: 'Atención especializada', links: [
-        { label: 'Reparaciones', section: 'servicios' },
-        { label: 'Ensamble personalizado', section: 'servicios' },
-        { label: 'Ver todos los servicios', section: 'servicios' },
-      ] },
-    ],
-    featured: {
-      eyebrow: 'Agenda en pocos minutos',
-      title: 'Tu bici en buenas manos',
-      description: 'Consulta los servicios disponibles y programa una cita.',
-      link: { label: 'Explorar servicios', section: 'servicios' },
     },
   },
 }
@@ -927,58 +913,6 @@ const COLOMBIA_DEPTS: Record<string, string[]> = {
   'Vichada': ['Puerto Carreño','Cumaribo','La Primavera','Santa Rosalía'],
 }
 
-const SERVICES = [
-  {
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="w-8 h-8">
-        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
-      </svg>
-    ),
-    title: 'Mantenimiento General',
-    desc: 'Revisión completa, lubricación, ajuste de frenos y transmisión.',
-    price: '$85.000',
-  },
-  {
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="w-8 h-8">
-        <circle cx="12" cy="12" r="3" />
-        <path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83" />
-      </svg>
-    ),
-    title: 'Ensamble Personalizado',
-    desc: 'Construimos tu bicicleta ideal pieza por pieza según tus especificaciones.',
-    price: 'Desde $150.000',
-  },
-  {
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="w-8 h-8">
-        <circle cx="12" cy="12" r="10" />
-        <circle cx="12" cy="12" r="3" />
-        <line x1="12" y1="2" x2="12" y2="9" />
-        <line x1="12" y1="15" x2="12" y2="22" />
-        <line x1="2" y1="12" x2="9" y2="12" />
-        <line x1="15" y1="12" x2="22" y2="12" />
-      </svg>
-    ),
-    title: 'Reparación de Pinchazos',
-    desc: 'Cambio y reparación de llantas, cámaras y neumáticos tubeless.',
-    price: '$25.000',
-  },
-  {
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="w-8 h-8">
-        <rect x="1" y="3" width="15" height="13" rx="1" />
-        <path d="M16 8h4l3 3v5h-7V8z" />
-        <circle cx="5.5" cy="18.5" r="2.5" />
-        <circle cx="18.5" cy="18.5" r="2.5" />
-      </svg>
-    ),
-    title: 'Envío Express',
-    desc: 'Recibe tu bicicleta o repuesto en 24–48 horas a cualquier parte del país.',
-    price: '$35.000',
-  },
-]
-
 const PART_CATEGORIES = [
   {
     title: 'Llantas y Rines',
@@ -1090,16 +1024,18 @@ function ProductDetailModal({
 }: {
   product: Product | null
   onClose: () => void
-  onAddToCart: (p: Product) => void
+  onAddToCart: (p: Product, qty: number) => void
   onToggleWishlist: (id: number) => void
   inWishlist: boolean
 }) {
   const [activeImg, setActiveImg] = useState(0)
   const [addedFeedback, setAddedFeedback] = useState(false)
+  const [qty, setQty] = useState(1)
 
   useEffect(() => {
     setActiveImg(0)
     setAddedFeedback(false)
+    setQty(1)
   }, [product])
 
   useEffect(() => {
@@ -1123,7 +1059,7 @@ function ProductDetailModal({
     : [product.img || getBikeCategoryImage(product.category)]
 
   const handleAdd = () => {
-    onAddToCart(product)
+    onAddToCart(product, qty)
     setAddedFeedback(true)
     setTimeout(() => setAddedFeedback(false), 1800)
   }
@@ -1237,6 +1173,17 @@ function ProductDetailModal({
                   )}
                 </div>
 
+                {product.stock > 0 && (
+                  <div className="mb-3 flex items-center gap-3">
+                    <span className="text-xs font-bold uppercase tracking-wider text-gray-500">Cantidad</span>
+                    <QuantityStepper value={qty} max={product.stock} onChange={setQty} label={`Cantidad de ${product.name}`} />
+                    {qty > 1 && (
+                      <span className="text-xs font-semibold text-gray-500">
+                        Subtotal: <strong className="text-[#0D5C3A]">${(product.price * qty).toLocaleString('es-CO')}</strong>
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div className="flex gap-3">
                   <button
                     onClick={handleAdd}
@@ -1249,7 +1196,7 @@ function ProductDetailModal({
                         : 'bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white'
                     }`}
                   >
-                    {product.stock === 0 ? 'Sin stock' : addedFeedback ? '✓ Agregado al carrito' : 'Agregar al carrito'}
+                    {product.stock === 0 ? 'Sin stock' : addedFeedback ? `✓ ${qty > 1 ? `${qty} unidades agregadas` : 'Agregado al carrito'}` : 'Agregar al carrito'}
                   </button>
                   <button
                     onClick={() => onToggleWishlist(product.id)}
@@ -1274,6 +1221,114 @@ function ProductDetailModal({
         </div>
       </div>
     </>
+  )
+}
+
+// Selector de cantidad reutilizable (tarjetas del catálogo y detalle de producto).
+function QuantityStepper({
+  value,
+  max,
+  onChange,
+  size = 'md',
+  label,
+}: {
+  value: number
+  max: number
+  onChange: (qty: number) => void
+  size?: 'sm' | 'md'
+  label: string
+}) {
+  const limit = Math.max(1, max)
+  const clamp = (n: number) => Math.min(limit, Math.max(1, Math.floor(n) || 1))
+  return (
+    <div className={`qty-stepper qty-stepper--${size}`} role="group" aria-label={label}>
+      <button type="button" onClick={() => onChange(clamp(value - 1))} disabled={value <= 1} aria-label="Quitar una unidad">−</button>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={1}
+        max={limit}
+        value={value}
+        onChange={(event) => onChange(clamp(Number(event.target.value)))}
+        aria-label="Cantidad"
+      />
+      <button type="button" onClick={() => onChange(clamp(value + 1))} disabled={value >= limit} aria-label="Agregar una unidad">+</button>
+    </div>
+  )
+}
+
+// ─── Leyendas del ciclismo colombiano (homenaje en el hero) ─────────────────
+const LEYENDAS_COLOMBIA = [
+  { nombre: 'Egan Bernal', logro: 'Campeón del Tour de Francia 2019 y del Giro de Italia 2021' },
+  { nombre: 'Nairo Quintana', logro: 'Campeón del Giro de Italia 2014 y de la Vuelta a España 2016' },
+  { nombre: 'Mariana Pajón', logro: 'Bicampeona olímpica: Londres 2012 y Río 2016' },
+  { nombre: 'Rigoberto Urán', logro: 'Plata olímpica en Londres 2012 y subcampeón del Tour 2017' },
+  { nombre: 'Lucho Herrera', logro: 'Campeón de la Vuelta a España 1987' },
+  { nombre: 'Carlos Ramírez', logro: 'Bronce olímpico en Río 2016 y Tokio 2020' },
+  { nombre: 'Santiago Botero', logro: 'Campeón mundial de contrarreloj 2002' },
+  { nombre: 'Esteban Chaves', logro: 'Subcampeón del Giro de Italia 2016' },
+] as const
+
+// Fotos con licencia libre de Wikimedia Commons: la licencia exige mostrar autor y licencia.
+interface LeyendaHero {
+  nombre: string
+  logro: string
+  pie: string
+  autor: string
+  licencia: string
+}
+
+interface HeroSlide {
+  src: string
+  alt: string
+  posicionFoco: string
+  leyenda?: LeyendaHero
+}
+
+const LEYENDAS_HERO: HeroSlide[] = [
+  {
+    src: fotoEganBernal, posicionFoco: '72% 60%', alt: "Egan Bernal en el Giro d'Italia 2021",
+    leyenda: { nombre: 'Egan Bernal', logro: 'Campeón del Tour de Francia 2019 y del Giro de Italia 2021', pie: "Giro d'Italia 2021", autor: 'Petar Milošević', licencia: 'CC BY 4.0' },
+  },
+  {
+    src: fotoNairoQuintana, posicionFoco: '45% 30%', alt: "Nairo Quintana en el Giro d'Italia 2024",
+    leyenda: { nombre: 'Nairo Quintana', logro: 'Campeón del Giro de Italia 2014 y de la Vuelta a España 2016', pie: "Giro d'Italia 2024", autor: 'Filip Bossuyt', licencia: 'CC BY 2.0' },
+  },
+  {
+    src: fotoMarianaPajon, posicionFoco: '35% 45%', alt: 'Mariana Pajón en la Copa Mundo UCI de BMX, Glasgow 2022',
+    leyenda: { nombre: 'Mariana Pajón', logro: 'Bicampeona olímpica de BMX: Londres 2012 y Río 2016', pie: 'Copa Mundo UCI BMX, Glasgow 2022', autor: 'Cs-wolves', licencia: 'CC BY-SA 4.0' },
+  },
+  {
+    src: fotoRigobertoUran, posicionFoco: '50% 35%', alt: 'Rigoberto Urán montando con EF Education First',
+    leyenda: { nombre: 'Rigoberto Urán', logro: 'Plata olímpica en Londres 2012 y subcampeón del Tour 2017', pie: 'EF Education First, 2019', autor: 'Ray Rogers', licencia: 'CC BY-SA 2.0' },
+  },
+  {
+    src: fotoEstebanChaves, posicionFoco: '30% 50%', alt: "Esteban Chaves con la maglia rosa en el Giro d'Italia 2016",
+    leyenda: { nombre: 'Esteban Chaves', logro: 'Subcampeón del Giro de Italia 2016', pie: "Giro d'Italia 2016", autor: 'Dacoucou', licencia: 'CC BY-SA 4.0' },
+  },
+  {
+    src: fotoCarlosRamirez, posicionFoco: '55% 45%', alt: 'Carlos Ramírez en la Copa Mundo UCI de BMX, Bogotá 2021',
+    leyenda: { nombre: 'Carlos Ramírez', logro: 'Bronce olímpico de BMX en Río 2016 y Tokio 2020', pie: 'Copa Mundo UCI BMX, Bogotá 2021', autor: 'Felipe Ayarza', licencia: 'CC BY-SA 4.0' },
+  },
+]
+
+// Intercala: bicicleta, leyenda, bicicleta, leyenda… (una diapositiva a la vez)
+const HERO_SLIDES: HeroSlide[] = (() => {
+  const bicis: HeroSlide[] = CONFIG.imagenes.map((image) => ({ ...image }))
+  const total = Math.max(bicis.length, LEYENDAS_HERO.length)
+  const result: HeroSlide[] = []
+  for (let i = 0; i < total; i += 1) {
+    if (bicis[i]) result.push(bicis[i])
+    if (LEYENDAS_HERO[i]) result.push(LEYENDAS_HERO[i])
+  }
+  return result
+})()
+
+function ColombiaFlag({ className = '' }: { className?: string }) {
+  return (
+    <span className={`colombia-flag ${className}`} aria-hidden="true">
+      <span /><span /><span />
+    </span>
   )
 }
 
@@ -1352,7 +1407,7 @@ function CartDrawer({
           ) : (
             items.map((item) => (
               <div key={item.id} className="flex gap-3 bg-[#F4F4F5] rounded-xl p-3">
-                <img src={item.img} alt={item.name} className="w-20 h-20 object-contain p-1 rounded-lg flex-shrink-0 img-product" />
+                <img src={item.img} alt={item.name} className="w-16 h-16 sm:w-20 sm:h-20 max-w-full object-contain p-1 rounded-lg flex-shrink-0 img-product" />
                 <div className="flex-1 min-w-0">
                   <p className="font-black text-sm text-[#1A1A1A] truncate" style={{ fontFamily: 'Montserrat, sans-serif' }}>
                     {item.name}
@@ -1680,230 +1735,9 @@ function PartsModal({
                 <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" />
               </svg>
               <p className="text-xs text-gray-600 leading-relaxed">
-                Confirma la compatibilidad de la pieza con tu bicicleta antes de comprar. Nuestro equipo puede asesorarte.
+                Revisa las especificaciones del producto antes de comprar.
               </p>
             </div>
-          </div>
-        </div>
-      </div>
-    </>
-  )
-}
-
-// ─── Service Modal ────────────────────────────────────────────────────────────
-
-function ServiceModal({
-  service,
-  products,
-  onClose,
-}: {
-  service: (typeof SERVICES)[0] | null
-  products: Product[]
-  onClose: () => void
-}) {
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
-  const [date, setDate] = useState('')
-  const [bike, setBike] = useState('')
-  const [serviceType, setServiceType] = useState('preventivo')
-  const [mileage, setMileage] = useState('')
-  const [lastInspection, setLastInspection] = useState('')
-  const [mechanicalArea, setMechanicalArea] = useState('')
-  const [issueDetails, setIssueDetails] = useState('')
-  const [submitted, setSubmitted] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [submitError, setSubmitError] = useState('')
-  const [appointmentId, setAppointmentId] = useState<number | null>(null)
-
-  if (!service) return null
-
-  const minDateTime = new Date(Date.now() + 60_000 - new Date().getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 16)
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSubmitError('')
-    setSaving(true)
-    const observations = [
-      issueDetails.trim(),
-      mileage ? `Kilometraje aproximado: ${digitsOnly(mileage)} km` : '',
-      lastInspection ? `Última revisión: ${lastInspection}` : '',
-      mechanicalArea ? `Sistema: ${mechanicalArea}` : '',
-    ].filter(Boolean).join(' · ')
-    try {
-      const { id } = await apiRequest<{ id: number }>('/services', {
-        method: 'POST',
-        body: {
-          customerName: name.trim(),
-          phone: digitsOnly(phone),
-          bike: bike.trim(),
-          serviceName: service.title,
-          serviceType: service.title.toLowerCase().includes('mantenimiento') ? serviceType : mechanicalArea || null,
-          scheduledAt: new Date(date).toISOString(),
-          observations,
-        },
-      })
-      setSubmitted(true)
-      setAppointmentId(id)
-    } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : 'No fue posible agendar la cita. Intenta de nuevo.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <>
-      <div className="modal-backdrop-animate fixed inset-0 bg-black/60 z-40" onClick={onClose} />
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden modal-animate">
-          <div className="bg-[#0D5C3A] text-white px-6 py-5 flex items-center justify-between">
-            <div>
-              <p className="text-green-300 text-xs font-bold uppercase tracking-widest mb-1">Agendar Servicio</p>
-              <h3 className="font-black text-xl" style={{ fontFamily: 'Montserrat, sans-serif' }}>{service.title}</h3>
-              <p className="text-green-200 text-sm mt-1">{service.price}</p>
-            </div>
-            <button onClick={onClose} className="flex items-center justify-center w-9 h-9 rounded-full bg-white/10 hover:bg-white/30 text-white transition-all duration-200 flex-shrink-0" title="Cerrar">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-                <path d="M18 6 6 18M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-          <div className="px-6 py-5">
-            {submitted ? (
-              <div className="text-center py-6">
-                <div className="w-14 h-14 bg-[#0D5C3A]/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <svg className="w-7 h-7 text-[#0D5C3A]" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-                    <path d="M20 6 9 17l-5-5" />
-                  </svg>
-                </div>
-                <h4 className="font-black text-[#1A1A1A] text-lg mb-2" style={{ fontFamily: 'Montserrat, sans-serif' }}>¡Cita agendada!</h4>
-                <p className="text-gray-500 text-sm">Tu solicitud #{appointmentId} quedó registrada. Nos comunicaremos contigo para confirmar la cita.</p>
-                <button onClick={onClose} className="mt-5 bg-[#0D5C3A] text-white font-bold px-8 py-2.5 rounded-full text-sm hover:bg-[#1A8A5A] transition-colors">
-                  Cerrar
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Nombre completo</label>
-                  <input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
-                    minLength={2}
-                    maxLength={120}
-                    placeholder="Tu nombre"
-                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Teléfono</label>
-                  <input
-                    type="tel"
-                    inputMode="numeric"
-                    pattern="[0-9]{7,15}"
-                    maxLength={15}
-                    value={phone}
-                    onKeyDown={handleDigitsOnlyKeyDown}
-                    onChange={(e) => setPhone(digitsOnly(e.target.value))}
-                    required
-                    placeholder="300 000 0000"
-                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Bicicleta / modelo</label>
-                  <input
-                    value={bike}
-                    onChange={(e) => setBike(e.target.value)}
-                    required
-                    minLength={2}
-                    maxLength={120}
-                    list="service-bike-models"
-                    autoComplete="off"
-                    placeholder="Busca o escribe marca y modelo"
-                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors"
-                  />
-                  <datalist id="service-bike-models">
-                    {products.map((product) => (
-                      <option key={product.id} value={product.name} label={product.category} />
-                    ))}
-                  </datalist>
-                  <p className="text-xs text-gray-400 mt-1">Escribe para filtrar los modelos del catálogo o ingresa otra bicicleta.</p>
-                </div>
-                {service.title.toLowerCase().includes('mantenimiento') ? (
-                  <>
-                    <div>
-                      <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Tipo de mantenimiento</label>
-                      <select value={serviceType} onChange={(e) => setServiceType(e.target.value)} className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A]">
-                        <option value="preventivo">Preventivo / revisión periódica</option>
-                        <option value="correctivo">Correctivo</option>
-                        <option value="ajuste">Ajuste general</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Kilometraje aproximado</label>
-                      <input type="text" inputMode="numeric" pattern="[0-9]*" value={mileage} onKeyDown={handleDigitsOnlyKeyDown} onChange={(e) => setMileage(digitsOnly(e.target.value))} placeholder="Ej. 1200 km" className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors" />
-                    </div>
-                    <div>
-                      <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Última revisión (opcional)</label>
-                      <input type="date" value={lastInspection} onChange={(e) => setLastInspection(e.target.value)} className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors" />
-                    </div>
-                    <div>
-                      <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Observaciones (opcional)</label>
-                      <textarea value={issueDetails} onChange={(e) => setIssueDetails(e.target.value)} maxLength={500} rows={2} placeholder="Cuéntanos qué necesitas revisar" className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors" />
-                    </div>
-                  </>
-                ) : service.title.toLowerCase().includes('reparación') ? (
-                  <>
-                    <div>
-                      <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Sistema o componente</label>
-                      <select value={mechanicalArea} onChange={(e) => setMechanicalArea(e.target.value)} required className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A]">
-                        <option value="">Selecciona un área</option>
-                        <option>Frenos</option>
-                        <option>Transmisión</option>
-                        <option>Ruedas y llantas</option>
-                        <option>Suspensión</option>
-                        <option>Cuadro / dirección</option>
-                        <option>Otro</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Describe la falla o trabajo requerido</label>
-                      <textarea value={issueDetails} onChange={(e) => setIssueDetails(e.target.value)} required minLength={10} maxLength={500} rows={3} placeholder="Cuéntanos qué problema presenta tu bicicleta" className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors" />
-                    </div>
-                  </>
-                ) : (
-                  <div>
-                    <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">
-                      {service.title.toLowerCase().includes('ensamble') ? 'Preferencias de armado y componentes' : 'Detalles para coordinar el servicio'}
-                    </label>
-                    <textarea value={issueDetails} onChange={(e) => setIssueDetails(e.target.value)} required minLength={5} maxLength={500} rows={3} placeholder={service.title.toLowerCase().includes('ensamble') ? 'Describe el uso y los componentes que prefieres' : 'Indica dirección, horario u observaciones'} className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors" />
-                  </div>
-                )}
-                <div>
-                  <label className="text-xs font-bold text-gray-500 uppercase tracking-wider block mb-1.5">Fecha deseada</label>
-                  <input
-                    type="datetime-local"
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                    required
-                    min={minDateTime}
-                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-[#0D5C3A] transition-colors"
-                  />
-                </div>
-                {submitError && <p role="alert" className="text-sm text-red-600">{submitError}</p>}
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] disabled:opacity-60 disabled:cursor-wait text-white font-black py-3 rounded-full text-sm tracking-wide transition-all duration-200 hover:-translate-y-0.5"
-                >
-                  {saving ? 'Agendando…' : 'Confirmar Cita'}
-                </button>
-              </form>
-            )}
           </div>
         </div>
       </div>
@@ -1953,7 +1787,7 @@ function TerminosModal({ onClose }: { onClose: () => void }) {
 
       <section>
         <h3 className="font-black text-[#1A1A1A] text-base mb-2">2. Descripción del servicio</h3>
-        <p>BS Bike Store es una tienda en línea dedicada a la comercialización de bicicletas, accesorios y servicios de taller para ciclistas en Colombia. Nos reservamos el derecho de modificar o interrumpir cualquier servicio sin previo aviso.</p>
+        <p>BS Bike Store es una tienda en línea dedicada a la comercialización de bicicletas y accesorios para ciclistas en Colombia. Nos reservamos el derecho de actualizar o retirar productos sin previo aviso.</p>
       </section>
 
       <section>
@@ -2333,7 +2167,7 @@ function CheckoutModal({
       {items.map(item => (
         <div key={item.id} className="flex items-center gap-3">
           <div className="relative flex-shrink-0">
-            <img src={item.img} alt={item.name} className="w-12 h-12 rounded-xl object-contain p-1 img-product" />
+            <img src={item.img} alt={item.name} className="w-12 h-12 max-w-full flex-shrink-0 rounded-xl object-contain p-1 img-product" />
             <span className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-[#1A1A1A] text-white text-[10px] font-black rounded-full flex items-center justify-center">{item.qty}</span>
           </div>
           <div className="flex-1 min-w-0">
@@ -2487,7 +2321,7 @@ function CheckoutModal({
                 {/* Efectivo */}
                 {payMethod === 'efectivo' && (
                   <div className="bg-[#F4F4F5] rounded-2xl p-5 space-y-4">
-                    <p className="text-xs text-gray-500 font-medium">Paga en efectivo en el punto de tu elección</p>
+                    <p className="text-xs text-gray-500 font-medium">Selecciona el punto de pago. El pedido quedará marcado como confirmado al registrarse.</p>
                     <div>
                       <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Punto de pago</label>
                       <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Punto de pago">
@@ -2768,7 +2602,7 @@ function CheckoutModal({
                     </div>
                     <div className="order-success__text">
                       <h3 className="text-xl font-black text-[#1A1A1A]" style={{fontFamily:'Montserrat,sans-serif'}}>¡Pedido confirmado!</h3>
-                      <p className="text-gray-500 text-sm">Gracias, {user.name.split(' ')[0]}. Tu pedido está confirmado y en preparación. {isPaymentSettled ? 'El pago fue confirmado.' : 'El pago en efectivo quedará pendiente hasta que lo recibamos.'}</p>
+                      <p className="text-gray-500 text-sm">Gracias, {user.name.split(' ')[0]}. Tu pedido está confirmado y en preparación. {isPaymentSettled ? 'El pago quedó confirmado al registrar el pedido.' : 'El pago permanece pendiente.'}</p>
                     </div>
                   </div>
 
@@ -2862,7 +2696,7 @@ function CheckoutModal({
 
                     {/* Footer note */}
                     <div className="px-5 py-3 bg-white text-[10px] text-gray-400 border-t border-gray-100">
-                      Este comprobante registra tu pedido en BS Bike Store. Consérvalo para cualquier trámite de garantía o devolución. {isPaymentSettled ? 'El pago fue confirmado por un administrador.' : 'El pago en efectivo sigue pendiente hasta recibirlo.'}
+                      Este comprobante registra tu pedido en BS Bike Store. Consérvalo para cualquier trámite de garantía o devolución. {isPaymentSettled ? 'El pago quedó confirmado al registrar el pedido.' : 'El pago permanece pendiente.'}
                     </div>
                   </div>
 
@@ -2954,10 +2788,113 @@ interface AuthUser {
   role: 'client' | 'admin'
 }
 
+const SECURITY_QUESTIONS = [
+  '¿Cuál fue el primer concierto, evento deportivo o película que viste solo?',
+  '¿Cuál era el apodo interno de tu primer vehículo o bicicleta?',
+  '¿Cuál era el nombre de tu juguete u objeto favorito antes de los 8 años?',
+  '¿Cuál fue el nombre del proyecto o materia que más trabajo te costó aprobar?',
+  '¿Cuál fue el primer plato que aprendiste a cocinar por tu cuenta?',
+] as const
+
+function SecurityQuestionSelect({
+  value,
+  onChange,
+  invalid = false,
+  describedBy,
+}: {
+  value: string
+  onChange: (value: string) => void
+  invalid?: boolean
+  describedBy?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const listboxId = useId()
+  const selectedQuestion = SECURITY_QUESTIONS.find((question) => question === value)
+
+  useEffect(() => {
+    if (!open) return
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpen(false)
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [open])
+
+  return (
+    <div ref={rootRef} className="relative w-full">
+      <button
+        type="button"
+        role="combobox"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listboxId}
+        aria-invalid={invalid}
+        aria-describedby={describedBy}
+        onClick={() => setOpen((current) => !current)}
+        className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-sm focus:outline-none focus:ring-2 focus:ring-[#0D5C3A]/30 ${
+          invalid ? 'border-red-500' : 'border-gray-200 focus:border-[#0D5C3A]'
+        }`}
+      >
+        <span className="min-w-0 flex-1 whitespace-normal break-words">
+          {selectedQuestion ?? 'Selecciona una pregunta'}
+        </span>
+        <svg className="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          id={listboxId}
+          role="listbox"
+          className="absolute left-0 right-0 top-full z-[70] mt-1 max-h-56 overflow-y-auto rounded-xl border border-gray-200 bg-white p-1 shadow-xl"
+        >
+          <button
+            type="button"
+            role="option"
+            aria-selected={!value}
+            onClick={() => { onChange(''); setOpen(false) }}
+            className="w-full whitespace-normal break-words rounded-lg px-3 py-2 text-left text-sm text-gray-500 hover:bg-gray-50"
+          >
+            Selecciona una pregunta
+          </button>
+          {SECURITY_QUESTIONS.map((question) => (
+            <button
+              key={question}
+              type="button"
+              role="option"
+              aria-selected={value === question}
+              onClick={() => { onChange(question); setOpen(false) }}
+              className={`w-full whitespace-normal break-words rounded-lg px-3 py-2 text-left text-sm hover:bg-[#0D5C3A]/10 ${
+                value === question ? 'bg-[#0D5C3A]/10 font-semibold text-[#0D5C3A]' : 'text-gray-800'
+              }`}
+            >
+              {question}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function MyOrdersModal({ onClose }: { onClose: () => void }) {
   const [orders, setOrders] = useState<CustomerOrder[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [recoveryQuestion, setRecoveryQuestion] = useState('')
+  const [recoveryAnswer, setRecoveryAnswer] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [recoveryMessage, setRecoveryMessage] = useState('')
+  const [recoveryError, setRecoveryError] = useState('')
+  const [savingRecoveryAnswer, setSavingRecoveryAnswer] = useState(false)
 
   useEffect(() => {
     void apiRequest<CustomerOrder[]>('/orders/mine')
@@ -2974,6 +2911,29 @@ function MyOrdersModal({ onClose }: { onClose: () => void }) {
     cancelled: 'Cancelado',
   }
 
+  const saveRecoveryAnswer = async () => {
+    setRecoveryError('')
+    setRecoveryMessage('')
+    if (!currentPassword || !recoveryQuestion || recoveryAnswer.trim().length < 3) {
+      setRecoveryError('Selecciona una pregunta y escribe una respuesta de al menos 3 caracteres junto con tu contraseña actual.')
+      return
+    }
+    setSavingRecoveryAnswer(true)
+    try {
+      const result = await apiRequest<{ message: string }>('/auth/recovery-answer', {
+        method: 'POST',
+        body: { password: currentPassword, securityQuestion: recoveryQuestion, securityAnswer: recoveryAnswer.trim() },
+      })
+      setRecoveryMessage(result.message)
+      setCurrentPassword('')
+      setRecoveryAnswer('')
+    } catch (requestError) {
+      setRecoveryError(requestError instanceof Error ? requestError.message : 'No fue posible guardar la respuesta.')
+    } finally {
+      setSavingRecoveryAnswer(false)
+    }
+  }
+
   return (
     <>
       <div className="fixed inset-0 bg-black/60 z-[110]" onClick={onClose} />
@@ -2986,6 +2946,24 @@ function MyOrdersModal({ onClose }: { onClose: () => void }) {
             </div>
             <button onClick={onClose} className="w-9 h-9 rounded-full bg-gray-100 text-gray-600" aria-label="Cerrar historial">×</button>
           </div>
+          <section className="mb-6 rounded-xl border border-gray-200 p-4">
+            <h3 className="font-bold">Recuperación de contraseña</h3>
+            <p className="mt-1 text-sm text-gray-600">Configura o actualiza tu respuesta. Se guarda protegida y nunca se muestra.</p>
+            <label className="mt-3 block text-xs font-bold text-gray-500">Pregunta personal</label>
+            <div className="mt-1">
+              <SecurityQuestionSelect value={recoveryQuestion} onChange={setRecoveryQuestion} />
+            </div>
+            <label className="mt-3 block text-xs font-bold text-gray-500">Respuesta a la pregunta personal</label>
+            <input className="mt-1 w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm" autoComplete="off" value={recoveryAnswer} onChange={(event) => setRecoveryAnswer(event.target.value)} />
+            <p className="mt-1 text-xs text-gray-500">Mínimo 3 caracteres. No distingue mayúsculas ni espacios al inicio o al final.</p>
+            <label className="mt-3 block text-xs font-bold text-gray-500">Contraseña actual para confirmar</label>
+            <input className="mt-1 w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm" type="password" autoComplete="current-password" maxLength={MAX_PASSWORD_CHARACTERS} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void saveRecoveryAnswer()} />
+            {recoveryError && <p role="alert" className="mt-2 text-sm text-red-600">{recoveryError}</p>}
+            {recoveryMessage && <p role="status" className="mt-2 text-sm text-green-700">{recoveryMessage}</p>}
+            <button type="button" onClick={() => void saveRecoveryAnswer()} disabled={savingRecoveryAnswer} className="mt-3 rounded-xl bg-[#0D5C3A] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+              {savingRecoveryAnswer ? 'Guardando…' : 'Guardar respuesta'}
+            </button>
+          </section>
           {loading && <p className="text-sm text-gray-500 py-8 text-center">Cargando pedidos…</p>}
           {error && <p className="text-sm text-red-600 py-4">{error}</p>}
           {!loading && !error && orders.length === 0 && <p className="text-sm text-gray-500 py-8 text-center">Aún no tienes pedidos.</p>}
@@ -3029,14 +3007,17 @@ function AuthModal({
   onLogin: (user: AuthUser) => void
   onOpenLegal: (section: 'terminos' | 'privacidad') => void
 }) {
-  const [authView, setAuthView] = useState<'login' | 'register'>('login')
+  const [authView, setAuthView] = useState<'login' | 'register' | 'forgot' | 'reset'>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [securityQuestion, setSecurityQuestion] = useState('')
+  const [securityAnswer, setSecurityAnswer] = useState('')
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [confirmPwd, setConfirmPwd] = useState('')
   const [termsAccepted, setTermsAccepted] = useState(false)
   const [error, setError] = useState('')
+  const [successMessage, setSuccessMessage] = useState('')
   const [shake, setShake] = useState(false)
   const [showPwd, setShowPwd] = useState(false)
   const [showConfirmPwd, setShowConfirmPwd] = useState(false)
@@ -3051,6 +3032,7 @@ function AuthModal({
 
   const handleLogin = async () => {
     setError('')
+    setSuccessMessage('')
     if (!email.trim() || !password) return fail('Ingresa tu correo y contraseña')
     setSubmitting(true)
     try {
@@ -3058,13 +3040,58 @@ function AuthModal({
         method: 'POST',
         body: { email: email.trim(), password },
       })
-      if (session.user.role !== 'client') {
-        await apiRequest<void>('/auth/logout', { method: 'POST' })
-        throw new Error('Esta cuenta debe ingresar desde el acceso de administrador del pie de página.')
-      }
+      // Las credenciales las valida el backend; si el rol es admin, onLogin abre el panel.
       onLogin(session.user)
     } catch (err) {
       fail(err instanceof Error ? err.message : 'No fue posible iniciar sesión.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleForgotPassword = async () => {
+    setError('')
+    setSuccessMessage('')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return fail('Ingresa un correo válido.')
+    setSecurityAnswer('')
+    setPassword('')
+    setConfirmPwd('')
+    setSubmitting(true)
+    try {
+      const response = await apiRequest<{ question: string }>('/auth/recovery-question', {
+        method: 'POST',
+        body: { email: email.trim() },
+      })
+      setSecurityQuestion(response.question)
+      setAuthView('reset')
+    } catch (err) {
+      fail(err instanceof Error ? err.message : 'No fue posible consultar la pregunta personal.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleResetPassword = async () => {
+    setError('')
+    if (securityAnswer.trim().length < 3) return fail('La respuesta debe tener mínimo 3 caracteres.')
+    if (password.length < 8 || password.length > MAX_PASSWORD_CHARACTERS || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9\s]/.test(password)) {
+      return fail('La contraseña debe tener entre 8 y 72 caracteres, mayúscula, minúscula, número y carácter especial.')
+    }
+    if (password !== confirmPwd) return fail('Las contraseñas no coinciden.')
+    setSubmitting(true)
+    try {
+      const response = await apiRequest<{ message: string }>('/auth/reset-password', {
+        method: 'POST',
+        body: { email: email.trim(), securityQuestion, securityAnswer: securityAnswer.trim(), password },
+      })
+      setPassword('')
+      setConfirmPwd('')
+      setSecurityAnswer('')
+      setSecurityQuestion('')
+      setSuccessMessage(response.message)
+      setAuthView('login')
+    } catch (err) {
+      fail(err instanceof Error ? err.message : 'No fue posible restablecer la contraseña.')
     } finally {
       setSubmitting(false)
     }
@@ -3076,7 +3103,9 @@ function AuthModal({
     if (!name.trim()) errors.name = 'El nombre es obligatorio.'
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = 'El correo no tiene un formato válido.'
     if (!/^\d{10}$/.test(phone)) errors.phone = 'El teléfono debe tener 10 dígitos numéricos.'
-    if (password.length < 8) errors.password = 'La contraseña debe tener mínimo 8 caracteres.'
+    if (password.length < 8 || password.length > MAX_PASSWORD_CHARACTERS) errors.password = 'La contraseña debe tener entre 8 y 72 caracteres.'
+    if (!securityQuestion) errors.securityQuestion = 'Selecciona una pregunta personal.'
+    if (securityAnswer.trim().length < 3) errors.securityAnswer = 'La respuesta debe tener mínimo 3 caracteres.'
     if (password !== confirmPwd) errors.confirmPassword = 'Las contraseñas no coinciden.'
     if (!termsAccepted) errors.termsAccepted = 'Debes aceptar los términos y la política de privacidad.'
     setFieldErrors(errors)
@@ -3088,7 +3117,7 @@ function AuthModal({
     try {
       const session = await apiRequest<{ user: AuthUser }>('/auth/register', {
         method: 'POST',
-        body: { name: name.trim(), email: email.trim(), phone, password, termsAccepted },
+        body: { name: name.trim(), email: email.trim(), phone, password, securityQuestion, securityAnswer: securityAnswer.trim(), termsAccepted },
       })
       onLogin(session.user)
     } catch (err) {
@@ -3130,26 +3159,28 @@ function AuthModal({
             </svg>
           </button>
 
-          <div className="p-7">
+          <div className="max-h-[90vh] overflow-y-auto p-7">
             {/* Logo */}
             <div className="flex justify-center mb-5">
               <BSLogo size={64} />
             </div>
 
             {/* Show one auth heading; registration is opened from the link below the login form. */}
-            {(authView === 'login' || authView === 'register') && (
-              <div className="border-b border-gray-200 mb-5">
+            <div className="border-b border-gray-200 mb-5">
                 <h2
                   className="pb-3 text-center text-sm font-black uppercase tracking-widest text-[#0D5C3A]"
                   style={{ fontFamily: 'Montserrat, sans-serif' }}
                 >
-                  {authView === 'login' ? 'Iniciar Sesión' : 'Registrarse'}
+                  {authView === 'login' ? 'Iniciar Sesión'
+                    : authView === 'register' ? 'Registrarse'
+                      : authView === 'forgot' || authView === 'reset' ? 'Recuperar contraseña'
+                        : 'Crear contraseña nueva'}
                 </h2>
-              </div>
-            )}
+            </div>
 
             {authView === 'login' ? (
               <div className="space-y-4">
+                {successMessage && <p role="status" className="text-xs text-green-700 font-semibold">{successMessage}</p>}
                 <div>
                   <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Correo electrónico</label>
                   <input className={inputCls} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="tu@correo.com" onKeyDown={(e) => e.key === 'Enter' && handleLogin()} />
@@ -3158,7 +3189,7 @@ function AuthModal({
                 <div>
                   <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Contraseña</label>
                   <div className="relative">
-                    <input className={inputCls + ' pr-10'} type={showPwd ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" onKeyDown={(e) => e.key === 'Enter' && handleLogin()} />
+                    <input className={inputCls + ' pr-10'} type={showPwd ? 'text' : 'password'} maxLength={MAX_PASSWORD_CHARACTERS} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" onKeyDown={(e) => e.key === 'Enter' && handleLogin()} />
                     <button type="button" onClick={() => setShowPwd(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#0D5C3A] transition-colors" tabIndex={-1}>
                       {showPwd
                         ? <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24M1 1l22 22"/></svg>
@@ -3181,7 +3212,72 @@ function AuthModal({
                   </button>
                 </p>
 
+                <p className="text-center text-xs">
+                  <button type="button" onClick={() => { setAuthView('forgot'); setError(''); setSuccessMessage('') }} className="text-[#0D5C3A] font-bold hover:underline">
+                    ¿Olvidaste tu contraseña?
+                  </button>
+                </p>
+
                 <p className="text-[10px] text-gray-300 text-center pt-1">Demo: cliente@mail.com / cliente123</p>
+              </div>
+            ) : authView === 'forgot' ? (
+              <div className="space-y-4">
+                <p className="text-sm text-gray-600">Paso 1 de 2: escribe el correo de tu cuenta.</p>
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Correo electrónico</label>
+                  <input className={inputCls} type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="tu@correo.com" onKeyDown={(event) => event.key === 'Enter' && void handleForgotPassword()} />
+                </div>
+                {error && <p role="alert" className="text-xs text-red-500 font-semibold">{error}</p>}
+                <button onClick={() => void handleForgotPassword()} disabled={submitting} className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] disabled:opacity-50 text-white font-black py-3 rounded-xl text-sm transition-colors">
+                  {submitting ? 'Consultando…' : 'Continuar'}
+                </button>
+                <p className="text-center text-xs">
+                  <button type="button" onClick={() => { setAuthView('login'); setError('') }} className="text-[#0D5C3A] font-bold hover:underline">Volver a iniciar sesión</button>
+                </p>
+              </div>
+            ) : authView === 'reset' ? (
+              <div className="space-y-4">
+                <p className="text-sm text-gray-600">Paso 2 de 2: responde tu pregunta personal y define una nueva contraseña.</p>
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1">Su pregunta personal</label>
+                  <div className={`${inputCls} bg-gray-50 font-semibold text-gray-800`}>{securityQuestion}</div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1">Respuesta</label>
+                  <input className={inputCls} type="text" autoComplete="off" value={securityAnswer} onChange={(event) => setSecurityAnswer(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void handleResetPassword()} />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Nueva contraseña</label>
+                  <div className="relative">
+                    <input className={inputCls + ' pr-10'} type={showPwd ? 'text' : 'password'} autoComplete="new-password" maxLength={MAX_PASSWORD_CHARACTERS} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="8 a 72 caracteres" onKeyDown={(event) => event.key === 'Enter' && void handleResetPassword()} />
+                    <button type="button" aria-label={showPwd ? 'Ocultar contraseña' : 'Mostrar contraseña'} onClick={() => setShowPwd((visible) => !visible)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#0D5C3A] transition-colors">
+                      {showPwd
+                        ? <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24M1 1l22 22"/></svg>
+                        : <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      }
+                    </button>
+                  </div>
+                  <p className="mt-1 text-xs text-gray-500">Mínimo 8 caracteres, con mayúscula, minúscula, número y carácter especial.</p>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Confirmar contraseña</label>
+                  <div className="relative">
+                    <input className={inputCls + ' pr-10'} type={showConfirmPwd ? 'text' : 'password'} autoComplete="new-password" maxLength={MAX_PASSWORD_CHARACTERS} value={confirmPwd} onChange={(event) => setConfirmPwd(event.target.value)} placeholder="Repite la contraseña" onKeyDown={(event) => event.key === 'Enter' && void handleResetPassword()} />
+                    <button type="button" aria-label={showConfirmPwd ? 'Ocultar confirmación de contraseña' : 'Mostrar confirmación de contraseña'} onClick={() => setShowConfirmPwd((visible) => !visible)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#0D5C3A] transition-colors">
+                      {showConfirmPwd
+                        ? <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24M1 1l22 22"/></svg>
+                        : <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      }
+                    </button>
+                  </div>
+                </div>
+                {error && <p role="alert" className="text-xs text-red-500 font-semibold">{error}</p>}
+                <button onClick={() => void handleResetPassword()} disabled={submitting} className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] disabled:opacity-50 text-white font-black py-3 rounded-xl text-sm transition-colors">
+                  {submitting ? 'Restableciendo…' : 'Restablecer contraseña'}
+                </button>
+                <p className="text-center text-xs">
+                  <button type="button" onClick={() => { setAuthView('forgot'); setError('') }} className="text-[#0D5C3A] font-bold hover:underline">Volver</button>
+                </p>
               </div>
             ) : authView === 'register' ? (
               <div className="space-y-4">
@@ -3201,9 +3297,23 @@ function AuthModal({
                   {fieldErrors.phone && <p id="register-phone-error" className="mt-1 text-xs text-red-600">{fieldErrors.phone}</p>}
                 </div>
                 <div>
+                  <label className="block text-xs font-bold text-gray-500 mb-1">Pregunta personal</label>
+                  <SecurityQuestionSelect
+                    value={securityQuestion}
+                    onChange={(question) => { setSecurityQuestion(question); clearRegisterError('securityQuestion') }}
+                    invalid={Boolean(fieldErrors.securityQuestion)}
+                    describedBy={fieldErrors.securityQuestion ? 'register-security-question-error' : undefined}
+                  />
+                  {fieldErrors.securityQuestion && <p id="register-security-question-error" className="mt-1 text-xs text-red-600">{fieldErrors.securityQuestion}</p>}
+                  <label className="mt-3 block text-xs font-bold text-gray-500 mb-1">Respuesta a la pregunta personal</label>
+                  <input className={registerInputCls('securityAnswer')} value={securityAnswer} aria-invalid={Boolean(fieldErrors.securityAnswer)} aria-describedby={fieldErrors.securityAnswer ? 'register-security-answer-error' : undefined} onChange={(event) => { setSecurityAnswer(event.target.value); clearRegisterError('securityAnswer') }} autoComplete="off" />
+                  {fieldErrors.securityAnswer && <p id="register-security-answer-error" className="mt-1 text-xs text-red-600">{fieldErrors.securityAnswer}</p>}
+                  <p className="mt-1 text-xs text-gray-500">Mínimo 3 caracteres. No distingue mayúsculas ni espacios al inicio o al final.</p>
+                </div>
+                <div>
                   <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Contraseña</label>
                   <div className="relative">
-                    <input className={registerInputCls('password') + ' pr-10'} type={showPwd ? 'text' : 'password'} value={password} aria-invalid={Boolean(fieldErrors.password)} aria-describedby={fieldErrors.password ? 'register-password-error' : undefined} onChange={(e) => { setPassword(e.target.value); clearRegisterError('password') }} placeholder="Mínimo 8 caracteres" />
+                    <input className={registerInputCls('password') + ' pr-10'} type={showPwd ? 'text' : 'password'} maxLength={MAX_PASSWORD_CHARACTERS} value={password} aria-invalid={Boolean(fieldErrors.password)} aria-describedby={fieldErrors.password ? 'register-password-error' : undefined} onChange={(e) => { setPassword(e.target.value); clearRegisterError('password') }} placeholder="8 a 72 caracteres" />
                     <button type="button" onClick={() => setShowPwd(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#0D5C3A] transition-colors" tabIndex={-1}>
                       {showPwd
                         ? <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24M1 1l22 22"/></svg>
@@ -3216,7 +3326,7 @@ function AuthModal({
                 <div>
                   <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Confirmar contraseña</label>
                   <div className="relative">
-                    <input className={registerInputCls('confirmPassword') + ' pr-10'} type={showConfirmPwd ? 'text' : 'password'} value={confirmPwd} aria-invalid={Boolean(fieldErrors.confirmPassword)} aria-describedby={fieldErrors.confirmPassword ? 'register-confirm-password-error' : undefined} onChange={(e) => { setConfirmPwd(e.target.value); clearRegisterError('confirmPassword') }} placeholder="Repite tu contraseña" onKeyDown={(e) => e.key === 'Enter' && handleRegister()} />
+                    <input className={registerInputCls('confirmPassword') + ' pr-10'} type={showConfirmPwd ? 'text' : 'password'} maxLength={MAX_PASSWORD_CHARACTERS} value={confirmPwd} aria-invalid={Boolean(fieldErrors.confirmPassword)} aria-describedby={fieldErrors.confirmPassword ? 'register-confirm-password-error' : undefined} onChange={(e) => { setConfirmPwd(e.target.value); clearRegisterError('confirmPassword') }} placeholder="Repite tu contraseña" onKeyDown={(e) => e.key === 'Enter' && handleRegister()} />
                     <button type="button" onClick={() => setShowConfirmPwd(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#0D5C3A] transition-colors" tabIndex={-1}>
                       {showConfirmPwd
                         ? <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24M1 1l22 22"/></svg>
@@ -3260,183 +3370,15 @@ function AuthModal({
 
 // ─── Admin Login Page ─────────────────────────────────────────────────────────
 
-function AdminLoginPage({ onSuccess, onBack }: { onSuccess: (user: AuthUser) => void; onBack: () => void }) {
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [showPwd, setShowPwd] = useState(false)
-
-  const handleLogin = async () => {
-    if (!email.trim() || !password) return setError('Ingresa tu correo y contraseña')
-    setLoading(true)
-    setError('')
-    try {
-      const session = await apiRequest<{ user: AuthUser }>('/auth/login', {
-        method: 'POST',
-        body: { email: email.trim(), password },
-      })
-      if (session.user.role !== 'admin') {
-        await apiRequest<void>('/auth/logout', { method: 'POST' })
-        throw new Error('Esta cuenta no tiene permisos de administrador.')
-      }
-      onSuccess(session.user)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No fue posible iniciar sesión.')
-      setLoading(false)
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-[100] flex">
-      {/* Left branding panel */}
-      <div className="hidden lg:flex lg:w-[45%] bg-[#1A1A1A] flex-col justify-between p-12 relative overflow-hidden">
-        <div className="absolute inset-0 opacity-15 bg-cover bg-center" style={{ backgroundImage: `url(${bike1Img})` }} />
-        <div className="absolute inset-0 bg-gradient-to-br from-[#0D5C3A]/70 via-[#1A1A1A]/60 to-[#1A1A1A]" />
-
-        <div className="relative">
-          <div className="flex items-center gap-3 mb-1">
-            <BSLogo size={48} dark />
-            <div>
-              <p className="text-white font-black text-xl leading-none" style={{ fontFamily: 'Montserrat, sans-serif' }}>BS BIKE STORE</p>
-              <p className="text-[#1A8A5A] text-[10px] font-bold uppercase tracking-[0.2em]">Panel de Administración</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="relative space-y-7">
-          {[
-            { icon: <svg viewBox="0 0 24 24" fill="none" stroke="#1A8A5A" strokeWidth={1.8} className="w-6 h-6"><path d="M20 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2Z"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>, title: 'Gestión de Productos', desc: 'Catálogo completo con fotos, precios y especificaciones' },
-            { icon: <svg viewBox="0 0 24 24" fill="none" stroke="#1A8A5A" strokeWidth={1.8} className="w-6 h-6"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>, title: 'Reportes y Estadísticas', desc: 'Ventas, clientes y métricas en tiempo real' },
-            { icon: <svg viewBox="0 0 24 24" fill="none" stroke="#1A8A5A" strokeWidth={1.8} className="w-6 h-6"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>, title: 'Inventario y Stock', desc: 'Control de disponibilidad y alertas de reposición' },
-            { icon: <svg viewBox="0 0 24 24" fill="none" stroke="#1A8A5A" strokeWidth={1.8} className="w-6 h-6"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>, title: 'Clientes y Usuarios', desc: 'Gestión de cuentas, roles y permisos' },
-          ].map((f) => (
-            <div key={f.title} className="flex items-start gap-4">
-              <div className="flex-shrink-0 w-10 h-10 rounded-xl bg-[#0D5C3A]/20 flex items-center justify-center">{f.icon}</div>
-              <div>
-                <p className="text-white font-bold text-sm">{f.title}</p>
-                <p className="text-gray-500 text-xs mt-0.5">{f.desc}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <p className="relative text-gray-700 text-xs">© 2026 BS Bike Store · Acceso interno</p>
-      </div>
-
-      {/* Right login form */}
-      <div className="flex-1 bg-[#F4F4F5] flex flex-col items-center justify-center p-6 sm:p-12">
-        <div className="w-full max-w-md">
-          {/* Mobile logo */}
-          <div className="flex lg:hidden items-center gap-3 mb-8">
-            <BSLogo size={40} />
-            <div>
-              <p className="font-black text-[#1A1A1A] text-base" style={{ fontFamily: 'Montserrat, sans-serif' }}>BS BIKE STORE</p>
-              <p className="text-[#0D5C3A] text-[10px] font-bold uppercase tracking-widest">Panel Admin</p>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-            {/* Header stripe */}
-            <div className="bg-[#1A1A1A] px-8 py-5">
-              <h1 className="text-xl font-black text-white" style={{ fontFamily: 'Montserrat, sans-serif' }}>Iniciar sesión</h1>
-              <p className="text-gray-400 text-xs mt-0.5">Ingresa tus credenciales de administrador</p>
-            </div>
-
-            <div className="p-8 space-y-5">
-              <div>
-                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase tracking-wider">Correo electrónico</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(event) => { setEmail(event.target.value); setError('') }}
-                  onKeyDown={(event) => event.key === 'Enter' && handleLogin()}
-                  className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D5C3A]/30 focus:border-[#0D5C3A] transition-all"
-                  placeholder="admin@tienda.com"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase tracking-wider">Contraseña</label>
-                <div className="relative">
-                  <input
-                    type={showPwd ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => { setPassword(e.target.value); setError('') }}
-                    onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
-                    className="w-full border border-gray-200 rounded-xl px-4 py-3 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D5C3A]/30 focus:border-[#0D5C3A] transition-all"
-                    placeholder="••••••••"
-                    autoFocus
-                  />
-                  <button type="button" onClick={() => setShowPwd(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors">
-                    {showPwd
-                      ? <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-                      : <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>}
-                  </button>
-                </div>
-              </div>
-
-              {error && (
-                <div className="flex items-center gap-2 bg-red-50 border border-red-100 rounded-xl px-3 py-2.5">
-                  <svg className="w-4 h-4 text-red-500 flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                  <span className="text-xs text-red-600 font-semibold">{error}</span>
-                </div>
-              )}
-
-              <button
-                onClick={handleLogin}
-                disabled={loading}
-                className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] disabled:opacity-60 text-white font-black py-3.5 rounded-xl text-sm transition-all flex items-center justify-center gap-2"
-              >
-                {loading ? (
-                  <><svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg>Verificando...</>
-                ) : (
-                  <><svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Ingresar al Panel</>
-                )}
-              </button>
-
-            </div>
-          </div>
-
-          <button
-            onClick={onBack}
-            className="mt-5 flex items-center gap-2 text-sm text-gray-400 hover:text-[#0D5C3A] transition-colors mx-auto"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
-            Volver a la tienda
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 // ─── Admin Panel ──────────────────────────────────────────────────────────────
 
-type AdminSection = 'dashboard' | 'productos' | 'inventario' | 'usuarios' | 'clientes' | 'reportes' | 'pedidos' | 'taller'
+type AdminSection = 'dashboard' | 'productos' | 'inventario' | 'usuarios' | 'clientes' | 'reportes' | 'pedidos'
 type DashboardOrdersFilter = 'todos' | 'por-atender' | 'pendiente' | 'por-entregar' | 'en_proceso' | 'entregado'
 type DashboardActiveFilter = 'all' | 'active'
 type InventoryStockFilter = 'all' | 'critical' | 'empty'
 type DashboardSalesFilter = 'all' | 'delivered'
-type AppointmentFilter = 'all' | 'pending' | 'in_progress' | 'completed' | 'cancelled'
-type AppointmentStatus = AppointmentFilter
-
-interface ServiceAppointment {
-  id: number
-  customerName: string
-  phone: string
-  bike: string
-  serviceName: string
-  serviceType: string | null
-  scheduledAt: string
-  status: AppointmentStatus
-  observations: string
-  createdAt: string
-}
-
 interface AdminNotifications {
   pendingOrders: number
-  pendingAppointments: number
   criticalProducts: number
 }
 
@@ -3445,7 +3387,6 @@ const ADMIN_ROUTE_SECTIONS: Record<string, AdminSection> = {
   '/admin/reportes': 'reportes',
   '/admin/clientes': 'clientes',
   '/admin/inventario': 'inventario',
-  '/admin/taller': 'taller',
 }
 
 function getAdminSectionFromPath(pathname: string): AdminSection {
@@ -3465,11 +3406,6 @@ function getDashboardOrdersFilter(search: string): DashboardOrdersFilter {
   return filter === 'pending' || filter === 'por-atender' ? 'por-atender'
     : filter === 'pendiente' || filter === 'por-entregar' || filter === 'en_proceso' || filter === 'entregado' ? filter
       : 'todos'
-}
-
-function getAppointmentFilter(search: string): AppointmentFilter {
-  const status = new URLSearchParams(search).get('status')
-  return status === 'pending' || status === 'in_progress' || status === 'completed' || status === 'cancelled' ? status : 'all'
 }
 
 const MOCK_ORDERS = [
@@ -3551,13 +3487,6 @@ function ExportButtons({
   )
 }
 
-const APPOINTMENT_STATUS_LABELS: Record<AppointmentStatus, string> = {
-  all: 'Todos',
-  pending: 'Pendiente',
-  in_progress: 'En proceso',
-  completed: 'Completada',
-  cancelled: 'Cancelada',
-}
 const ORDER_STATUS_LABELS: Record<string, string> = {
   pendiente: 'Pendiente',
   en_proceso: 'En proceso',
@@ -3587,10 +3516,12 @@ function AdminPanel({
   onClose,
   darkMode,
   onToggleTheme,
+  entering = false,
 }: {
   onClose: () => void
   darkMode: boolean
   onToggleTheme: () => void
+  entering?: boolean
 }) {
   const [section, setSection] = useState<AdminSection>(() => getAdminSectionFromPath(window.location.pathname))
   const [filtroEstado, setFiltroEstado] = useState<DashboardOrdersFilter>(() =>
@@ -3605,9 +3536,6 @@ function AdminPanel({
   const [inventoryStockFilter, setInventoryStockFilter] = useState<InventoryStockFilter>('all')
   const [salesFilter, setSalesFilter] = useState<DashboardSalesFilter>(() =>
     getDashboardSalesFilter(window.location.search),
-  )
-  const [appointmentsFilter, setAppointmentsFilter] = useState<AppointmentFilter>(() =>
-    getAppointmentFilter(window.location.search),
   )
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [adminPages, setAdminPages] = useState<Record<string, number>>({})
@@ -3629,13 +3557,11 @@ function AdminPanel({
       reportes: '/admin/reportes',
       clientes: '/admin/clientes',
       inventario: '/admin/inventario',
-      taller: '/admin/taller',
     }
     const pathname = paths[nextSection] ?? '/'
     const routeQuery = query ?? (
       nextSection === 'pedidos' ? '?filter=todos'
         : nextSection === 'reportes' ? `?view=${salesFilter}`
-          : nextSection === 'taller' ? `?status=${appointmentsFilter}`
           : nextSection === 'clientes' || nextSection === 'inventario' ? '?status=all'
             : ''
     )
@@ -3645,12 +3571,10 @@ function AdminPanel({
     if (nextSection === 'clientes') setClientsFilter(getDashboardActiveFilter(routeQuery, 'status'))
     if (nextSection === 'inventario') setInventoryFilter(getDashboardActiveFilter(routeQuery, 'status'))
     if (nextSection === 'reportes') setSalesFilter(getDashboardSalesFilter(routeQuery))
-    if (nextSection === 'taller') setAppointmentsFilter(getAppointmentFilter(routeQuery))
     setAdminPage('orders', 1)
     setAdminPage('clients', 1)
     setAdminPage('inventory', 1)
     setAdminPage('sales-report', 1)
-    setAdminPage('appointments', 1)
     setAdminSectionKey((key) => key + 1)
   }
   const navigateToOrders = (filter: DashboardOrdersFilter) => {
@@ -3671,10 +3595,6 @@ function AdminPanel({
   const navigateToSales = (filter: DashboardSalesFilter) => {
     navigateToAdminSection('reportes', `?view=${filter}`)
   }
-  const navigateToAppointments = (filter: AppointmentFilter) => {
-    navigateToAdminSection('taller', `?status=${filter}`)
-  }
-
   useEffect(() => {
     const syncAdminRoute = () => {
       const currentSection = getAdminSectionFromPath(window.location.pathname)
@@ -3683,12 +3603,10 @@ function AdminPanel({
       if (currentSection === 'clientes') setClientsFilter(getDashboardActiveFilter(window.location.search, 'status'))
       if (currentSection === 'inventario') setInventoryFilter(getDashboardActiveFilter(window.location.search, 'status'))
       if (currentSection === 'reportes') setSalesFilter(getDashboardSalesFilter(window.location.search))
-      if (currentSection === 'taller') setAppointmentsFilter(getAppointmentFilter(window.location.search))
       setAdminPage('orders', 1)
       setAdminPage('clients', 1)
       setAdminPage('inventory', 1)
       setAdminPage('sales-report', 1)
-      setAdminPage('appointments', 1)
       setAdminSectionKey((key) => key + 1)
     }
     window.addEventListener('popstate', syncAdminRoute)
@@ -3771,17 +3689,10 @@ function AdminPanel({
   const [orders, setOrders] = useState<OrderRow[]>([])
   const [orderStatuses, setOrderStatuses] = useState<Record<string, string>>({})
   const [paymentConfirmingOrderId, setPaymentConfirmingOrderId] = useState<string | null>(null)
-  const [appointments, setAppointments] = useState<ServiceAppointment[]>([])
   const [adminNotifications, setAdminNotifications] = useState<AdminNotifications>({
     pendingOrders: 0,
-    pendingAppointments: 0,
     criticalProducts: 0,
   })
-  useEffect(() => {
-    void apiRequest<{ items: ServiceAppointment[] }>('/admin/appointments')
-      .then(({ items }) => setAppointments(items))
-      .catch((error: unknown) => window.alert(error instanceof Error ? error.message : 'No fue posible cargar las citas del taller.'))
-  }, [])
   useEffect(() => {
     void apiRequest<AdminNotifications>('/admin/notifications')
       .then(setAdminNotifications)
@@ -3829,7 +3740,6 @@ function AdminPanel({
   const [editOrderDraft, setEditOrderDraft] = useState<OrderRow | null>(null)
   const navItems: { id: AdminSection; label: string; icon: React.ReactElement }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> },
-    { id: 'taller', label: 'Citas de taller', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4L14 13l-3-3z"/></svg> },
     { id: 'pedidos', label: 'Pedidos', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg> },
     { id: 'productos', label: 'Productos', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M20 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2Z"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg> },
     { id: 'inventario', label: 'Inventario', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg> },
@@ -3859,9 +3769,9 @@ function AdminPanel({
     const category = newProduct.category.trim()
     const price = Number(newProduct.price.trim())
     const stock = newProduct.stock.trim() === '' ? 0 : Number(newProduct.stock.trim())
-    const maxDatabaseInteger = 4_294_967_295
-    if (name.length < 2 || name.length > 180 || !Number.isSafeInteger(price) || price <= 0 || price > maxDatabaseInteger
-      || !Number.isSafeInteger(stock) || stock < 0 || stock > maxDatabaseInteger) {
+    const maxPriceInteger = 4_294_967_295
+    if (name.length < 2 || name.length > 180 || !Number.isSafeInteger(price) || price <= 0 || price > maxPriceInteger
+      || !Number.isSafeInteger(stock) || stock < 0 || stock > MAX_PRODUCT_STOCK) {
       window.alert('Ingresa un nombre, un precio entero mayor que cero y un inventario válido.')
       return
     }
@@ -3951,26 +3861,15 @@ function AdminPanel({
   }
 
   const adjustStock = async (id: number, stock: number) => {
-    if (stock < 0) return
+    if (!Number.isInteger(stock) || stock < 0 || stock > MAX_PRODUCT_STOCK) {
+      window.alert('El inventario debe estar entre 0 y 1.000 unidades.')
+      return
+    }
     try {
       await apiRequest(`/products/${id}`, { method: 'PATCH', body: { stock } })
       setAdminProducts((prev) => prev.map((product) => product.id === id ? { ...product, stock } : product))
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'No fue posible actualizar el inventario.')
-    }
-  }
-
-  const updateAppointmentStatus = async (appointment: ServiceAppointment, status: AppointmentStatus) => {
-    try {
-      await apiRequest(`/admin/appointments/${appointment.id}/status`, {
-        method: 'PATCH',
-        body: { status },
-      })
-      setAppointments((previous) => previous.map((item) =>
-        item.id === appointment.id ? { ...item, status } : item
-      ))
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'No fue posible actualizar el estado de la cita.')
     }
   }
 
@@ -4159,9 +4058,6 @@ function AdminPanel({
     if (filtroEstado === 'por-entregar') return isOrderAwaitingDelivery(orderForQueue)
     return status === filtroEstado
   })
-  const filteredAppointments = appointments.filter((appointment) =>
-    appointmentsFilter === 'all' || appointment.status === appointmentsFilter
-  )
   // ── Exportaciones Excel / PDF por sección ──
   const salesFilterLabel = salesFilter === 'all' ? 'Todas las ventas' : 'Ventas entregadas'
   const orderStatusOf = (order: (typeof orders)[number]) => formatOrderStatus(normalizeOrderStatus(orderStatuses[order.id] || order.status))
@@ -4256,18 +4152,7 @@ function AdminPanel({
     sections: [{ headers: usersExportHeaders, rows: usersExportRows }],
   })
 
-  const appointmentsExportHeaders = ['ID', 'Cliente', 'Teléfono', 'Servicio', 'Tipo', 'Bicicleta', 'Fecha y hora', 'Estado', 'Observaciones']
-  const appointmentsExportRows = (list: ServiceAppointment[]) => list.map((appointment) => [
-    appointment.id, appointment.customerName, appointment.phone, appointment.serviceName, appointment.serviceType ?? '—',
-    appointment.bike, formatAppointmentDate(appointment.scheduledAt), APPOINTMENT_STATUS_LABELS[appointment.status], appointment.observations || '—',
-  ])
-  const exportAppointmentsXlsx = () => downloadXlsx([appointmentsExportHeaders, ...appointmentsExportRows(filteredAppointments)], `agenda-taller-${fileDate()}`)
-  const exportAppointmentsPdf = () => downloadReportPdf({
-    title: 'Agenda del taller', subtitle: APPOINTMENT_STATUS_LABELS[appointmentsFilter], filename: `agenda-taller-${fileDate()}`,
-    sections: [{ summary: [['Citas', filteredAppointments.length]], headers: appointmentsExportHeaders, rows: appointmentsExportRows(filteredAppointments), emptyMessage: 'No hay citas para este filtro.' }],
-  })
-
-  // Reporte general del dashboard: KPIs + notificaciones + stock crítico + clientes + agenda + ventas.
+  // Reporte general del dashboard: KPIs + notificaciones + stock crítico + clientes + ventas.
   const dashboardKpis: [string, string | number][] = [
     ['Total ventas (COP)', `$${allSalesRevenue.toLocaleString('es-CO')}`],
     ['Pedidos totales', orders.length],
@@ -4276,18 +4161,12 @@ function AdminPanel({
     ['Clientes activos', clients.filter((client) => client.active).length],
     ['Productos activos', adminProducts.filter((product) => product.active && product.stock > 0).length],
     ['Pedidos pendientes de pago', adminNotifications.pendingOrders],
-    ['Citas pendientes', adminNotifications.pendingAppointments],
   ]
-  const upcomingAppointments = appointments
-    .filter((appointment) => appointment.status === 'pending' || appointment.status === 'in_progress')
-    .slice()
-    .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
   const criticalStockRows = criticalStockProducts.map((product) => [product.id, product.name, product.category, product.stock, product.stock === 0 ? 'Sin stock' : 'Crítico'])
   const exportDashboardXlsx = () => downloadXlsx([
     ['REPORTE GENERAL · BS BIKE STORE'], ['Generado', new Date().toLocaleString('es-CO')], [],
     ['INDICADORES'], ...dashboardKpis, [],
     ['STOCK CRÍTICO'], ['ID', 'Producto', 'Categoría', 'Stock', 'Nivel'], ...criticalStockRows, [],
-    ['AGENDA DEL TALLER (PENDIENTES Y EN PROCESO)'], appointmentsExportHeaders, ...appointmentsExportRows(upcomingAppointments), [],
     ['VENTAS'], orderReportHeaders, ...allSalesOrders.map((order) => [order.date, order.id, order.client, order.email, order.product, order.city, order.payMethod, order.total]), [],
     ['CLIENTES'], clientsExportHeaders, ...clientsExportRows(clients),
   ], `reporte-general-${fileDate()}`)
@@ -4296,7 +4175,6 @@ function AdminPanel({
     sections: [
       { heading: 'Indicadores', summary: dashboardKpis },
       { heading: 'Stock crítico', headers: ['ID', 'Producto', 'Categoría', 'Stock', 'Nivel'], rows: criticalStockRows, emptyMessage: 'Todo el stock en buen nivel.' },
-      { heading: 'Agenda del taller', headers: appointmentsExportHeaders, rows: appointmentsExportRows(upcomingAppointments), emptyMessage: 'No hay citas pendientes o en proceso.' },
       { heading: 'Ventas', headers: orderReportHeaders, rows: allSalesOrders.map((order) => [order.date, order.id, order.client, order.email, order.product, order.city, order.payMethod, order.total]), emptyMessage: 'Aún no hay ventas registradas.' },
       { heading: 'Clientes', headers: clientsExportHeaders, rows: clientsExportRows(clients) },
     ],
@@ -4306,7 +4184,7 @@ function AdminPanel({
   const btnOutline = 'border border-gray-200 hover:border-[#0D5C3A] text-gray-600 hover:text-[#0D5C3A] font-semibold px-4 py-2 rounded-xl text-sm transition-colors'
 
   return (
-    <div data-admin-theme={darkMode ? 'dark' : 'light'} className="admin-panel fixed inset-0 z-[100] flex bg-[#F4F4F5] text-slate-900">
+    <div data-admin-theme={darkMode ? 'dark' : 'light'} className={`admin-panel ${entering ? 'admin-panel--enter' : ''} fixed inset-0 z-[100] flex bg-[#F4F4F5] text-slate-900`}>
       {/* Sidebar */}
       <aside className={`${sidebarOpen ? 'w-56' : 'w-16'} bg-[#1A1A1A] flex flex-col flex-shrink-0 transition-all duration-300 overflow-hidden`}>
         <div className="flex items-center justify-between px-4 py-5 border-b border-white/10">
@@ -4438,13 +4316,12 @@ function AdminPanel({
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 id="admin-notifications-title" className={`text-sm font-black uppercase tracking-wide ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>Notificaciones</h2>
-                    <p className={`mt-1 text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Pendientes de pedidos, taller e inventario</p>
+                    <p className={`mt-1 text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Pendientes de pedidos e inventario</p>
                   </div>
                 </div>
                 <div className="admin-stagger grid grid-cols-2 gap-3 xl:grid-cols-3">
                   {[
                     { label: 'Pedidos pendientes de pago', value: adminNotifications.pendingOrders, action: () => navigateToOrders('pendiente') },
-                    { label: 'Citas pendientes', value: adminNotifications.pendingAppointments, action: () => navigateToAppointments('pending') },
                     { label: 'Stock crítico', value: adminNotifications.criticalProducts, action: () => navigateToInventory('all') },
                   ].map((notification, notificationIndex) => (
                     <button
@@ -4521,116 +4398,7 @@ function AdminPanel({
                 </div>
               </div>
 
-              <section className="admin-content-card mt-6 bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
-                <div className="flex items-center justify-between gap-3 mb-4">
-                  <div>
-                    <h3 className="font-black text-sm text-[#1A1A1A] uppercase tracking-wide">Agenda del taller</h3>
-                    <p className="text-xs text-gray-500">{appointments.filter((appointment) => appointment.status === 'pending').length} citas pendientes</p>
-                  </div>
-                  <button type="button" onClick={() => navigateToAppointments('all')} className={btnOutline + ' hover:-translate-y-0.5'}>
-                    Ver agendamientos
-                  </button>
-                </div>
-                <div className="admin-list-stagger divide-y divide-gray-100">
-                  {appointments
-                    .filter((appointment) => appointment.status === 'pending' || appointment.status === 'in_progress')
-                    .slice()
-                    .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
-                    .slice(0, 4)
-                    .map((appointment) => (
-                      <div key={appointment.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3 text-sm">
-                        <span className="font-mono text-xs font-bold text-gray-500">#{appointment.id}</span>
-                        <span className="font-semibold text-[#1A1A1A]">{appointment.customerName}</span>
-                        <span className="text-gray-500">{appointment.serviceName}</span>
-                        <span className="ml-auto text-xs text-gray-500">{formatAppointmentDate(appointment.scheduledAt)}</span>
-                      </div>
-                    ))}
-                  {appointments.length === 0 && (
-                    <p className="py-4 text-sm text-gray-500">Todavía no hay citas agendadas.</p>
-                  )}
-                  {appointments.length > 0 && appointments.every((appointment) => appointment.status !== 'pending' && appointment.status !== 'in_progress') && (
-                    <p className="py-4 text-sm text-gray-500">No hay citas pendientes o en proceso.</p>
-                  )}
-                </div>
-              </section>
             </div>
-          )}
-
-          {section === 'taller' && (
-            <section className={`admin-content-card rounded-2xl border shadow-sm overflow-hidden ${darkMode ? 'border-slate-700 bg-slate-800 text-slate-100' : 'border-gray-100 bg-white text-slate-900'}`}>
-              <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 className={`text-lg font-black ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>Agendamientos de taller</h2>
-                  <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>{filteredAppointments.length} citas</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                <ExportButtons label="la agenda del taller" onExcel={exportAppointmentsXlsx} onPdf={exportAppointmentsPdf} />
-                <label className={`flex items-center gap-2 text-xs font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Estado
-                  <select
-                    aria-label="Filtrar citas por estado"
-                    className={inputCls + ' sm:w-56'}
-                    value={appointmentsFilter}
-                    onChange={(event) => navigateToAppointments(event.target.value as AppointmentFilter)}
-                  >
-                    <option value="all">Todos los estados</option>
-                    <option value="pending">Pendiente</option>
-                    <option value="in_progress">En proceso</option>
-                    <option value="completed">Completada</option>
-                    <option value="cancelled">Cancelada</option>
-                  </select>
-                </label>
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="admin-appointments-table w-full text-sm">
-                  <thead className={darkMode ? 'bg-slate-900' : 'bg-[#F4F4F5]'}>
-                    <tr>
-                      {['ID','Cliente','Teléfono','Servicio','Bicicleta','Fecha y hora','Estado','Observaciones'].map((heading) => (
-                        <th key={heading} className="text-left px-4 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">{heading}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {getAdminPage('appointments', filteredAppointments).items.map((appointment) => (
-                      <tr key={appointment.id} className="hover:bg-[#F4F4F5]/50 transition-colors">
-                        <td className="px-4 py-3 font-mono text-xs font-bold">#{appointment.id}</td>
-                        <td className="px-4 py-3 text-xs font-semibold">{appointment.customerName}</td>
-                        <td className="px-4 py-3 text-xs">{appointment.phone}</td>
-                        <td className="px-4 py-3 text-xs">
-                          <span className="block font-semibold">{appointment.serviceName}</span>
-                          {appointment.serviceType && <span className="text-gray-500">{appointment.serviceType}</span>}
-                        </td>
-                        <td className="px-4 py-3 text-xs">{appointment.bike}</td>
-                        <td className="px-4 py-3 text-xs whitespace-nowrap">{formatAppointmentDate(appointment.scheduledAt)}</td>
-                        <td className="px-4 py-3">
-                          <select
-                            aria-label={`Cambiar estado de la cita ${appointment.id}`}
-                            className={inputCls + ' min-w-36'}
-                            value={appointment.status}
-                            onChange={(event) => void updateAppointmentStatus(appointment, event.target.value as AppointmentStatus)}
-                          >
-                            <option value="pending">Pendiente</option>
-                            <option value="in_progress">En proceso</option>
-                            <option value="completed">Completada</option>
-                            <option value="cancelled">Cancelada</option>
-                          </select>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-gray-600 max-w-xs">{appointment.observations || '—'}</td>
-                      </tr>
-                    ))}
-                    {filteredAppointments.length === 0 && (
-                      <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-gray-500">No hay citas para este filtro.</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              <AdminPagination
-                page={getAdminPage('appointments', filteredAppointments).page}
-                total={filteredAppointments.length}
-                onChange={(page) => setAdminPage('appointments', page)}
-              />
-            </section>
           )}
 
           {/* ── PRODUCTOS ── */}
@@ -4673,7 +4441,8 @@ function AdminPanel({
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Stock</label>
-                      <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" min="0" required value={newProduct.stock} onKeyDown={handleDigitsOnlyKeyDown} onChange={(e) => setNewProduct((p) => ({ ...p, stock: digitsOnly(e.target.value) }))} placeholder="10" />
+                      <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={MAX_PRODUCT_STOCK_CHARACTERS} required value={newProduct.stock} onKeyDown={handleDigitsOnlyKeyDown} onChange={(e) => setNewProduct((p) => ({ ...p, stock: digitsOnly(e.target.value).slice(0, MAX_PRODUCT_STOCK_CHARACTERS) }))} placeholder="Máximo 1.000 unidades" />
+                      <p className="mt-1 text-xs text-gray-500">Máximo 1.000 unidades.</p>
                     </div>
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Foto del producto</label>
@@ -4702,7 +4471,7 @@ function AdminPanel({
                             setImagePreviewFailed(true)
                             handleImageFallback(event, getBikeImageFallback(newProduct.category))
                           }}
-                          className="h-16 w-16 rounded-lg object-cover"
+                          className="h-16 w-16 max-w-full flex-shrink-0 rounded-lg object-cover"
                         />
                         <span className="text-sm text-gray-500">
                           Vista previa instantánea · pega una URL HTTP/HTTPS o pulsa para subir una imagen
@@ -4934,7 +4703,7 @@ function AdminPanel({
                           <div className="flex items-center gap-2">
                             <button onClick={() => void adjustStock(p.id, p.stock - 1)} disabled={p.stock === 0} className="w-7 h-7 rounded-lg border border-gray-200 hover:bg-gray-100 disabled:opacity-40 flex items-center justify-center text-gray-600 font-bold transition-colors">−</button>
                             <span className="w-8 text-center text-sm font-bold">{p.stock}</span>
-                            <button onClick={() => void adjustStock(p.id, p.stock + 1)} className="w-7 h-7 rounded-lg border border-gray-200 hover:bg-gray-100 flex items-center justify-center text-gray-600 font-bold transition-colors">+</button>
+                            <button onClick={() => void adjustStock(p.id, p.stock + 1)} disabled={p.stock >= MAX_PRODUCT_STOCK} className="w-7 h-7 rounded-lg border border-gray-200 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center text-gray-600 font-bold transition-colors">+</button>
                           </div>
                         </td>
                       </tr>
@@ -4980,7 +4749,7 @@ function AdminPanel({
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Contraseña inicial</label>
-                      <input className={inputCls} type="password" minLength={12} value={newUser.password} onChange={e=>setNewUser(u=>({...u,password:e.target.value}))} placeholder="Mínimo 12 caracteres" />
+                      <input className={inputCls} type="password" minLength={12} maxLength={MAX_PASSWORD_CHARACTERS} value={newUser.password} onChange={e=>setNewUser(u=>({...u,password:e.target.value}))} placeholder="12 a 72 caracteres" />
                     </div>
                   </div>
                   <div className="flex gap-3 mt-4">
@@ -5061,7 +4830,7 @@ function AdminPanel({
                     <input className={inputCls} aria-label="Nombre del cliente" placeholder="Nombre completo" value={newClient.name} onChange={(event) => setNewClient((client) => ({ ...client, name: event.target.value }))} />
                     <input className={inputCls} aria-label="Correo del cliente" type="email" placeholder="Correo electrónico" value={newClient.email} onChange={(event) => setNewClient((client) => ({ ...client, email: event.target.value }))} />
                     <input className={inputCls} aria-label="Teléfono del cliente" type="tel" inputMode="numeric" pattern="[0-9]{7,15}" maxLength={15} placeholder="Teléfono" value={newClient.phone} onKeyDown={handleDigitsOnlyKeyDown} onChange={(event) => setNewClient((client) => ({ ...client, phone: digitsOnly(event.target.value) }))} />
-                    <input className={inputCls} aria-label="Contraseña inicial" type="password" minLength={10} placeholder="Contraseña inicial (mín. 10 caracteres)" value={newClient.password} onChange={(event) => setNewClient((client) => ({ ...client, password: event.target.value }))} />
+                    <input className={inputCls} aria-label="Contraseña inicial" type="password" minLength={10} maxLength={MAX_PASSWORD_CHARACTERS} placeholder="Contraseña inicial (10 a 72 caracteres)" value={newClient.password} onChange={(event) => setNewClient((client) => ({ ...client, password: event.target.value }))} />
                   </div>
                   <label className="flex items-start gap-2 text-xs text-gray-600 my-4">
                     <input type="checkbox" checked={newClient.termsAccepted} onChange={(event) => setNewClient((client) => ({ ...client, termsAccepted: event.target.checked }))} className="mt-0.5 accent-[#0D5C3A]" />
@@ -5605,12 +5374,22 @@ export default function App() {
   const [priceMin, setPriceMin] = useState('')
   const [priceMax, setPriceMax] = useState('')
   const [addedId, setAddedId] = useState<number | null>(null)
+  const storeCanvasRef = useRef<HTMLDivElement>(null)
+  // Fondo interactivo: un brillo suave sigue al cursor sobre catálogo y repuestos.
+  const handleCanvasPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    const canvas = storeCanvasRef.current
+    if (!canvas || event.pointerType !== 'mouse') return
+    const rect = canvas.getBoundingClientRect()
+    canvas.style.setProperty('--spot-x', `${event.clientX - rect.left}px`)
+    canvas.style.setProperty('--spot-y', `${event.clientY - rect.top}px`)
+    canvas.classList.add('is-pointer-active')
+  }
   const [cartToast, setCartToast] = useState('')
-  const [selectedService, setSelectedService] = useState<(typeof SERVICES)[0] | null>(null)
   const [selectedPartCategory, setSelectedPartCategory] = useState<(typeof PART_CATEGORIES)[0] | null>(null)
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
   const [adminOpen, setAdminOpen] = useState(false)
-  const [adminLoginOpen, setAdminLoginOpen] = useState(false)
+  const [adminIntro, setAdminIntro] = useState<string | null>(null)
+  const adminIntroTimeoutRef = useRef<number | null>(null)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [ordersModalOpen, setOrdersModalOpen] = useState(false)
@@ -5626,6 +5405,7 @@ export default function App() {
   const headerRef = useRef<HTMLElement>(null)
   const carouselTimelineRef = useRef<gsap.core.Timeline | null>(null)
   const [showBackToTop, setShowBackToTop] = useState(false)
+  const [showScrollDown, setShowScrollDown] = useState(false)
 
   useScrollReveal(appShellRef, !prefersReducedMotion)
 
@@ -5641,7 +5421,10 @@ export default function App() {
         header.classList.toggle('is-scrolled', scrollY > 12)
         header.style.setProperty('--scroll-progress', String(max > 0 ? Math.min(1, scrollY / max) : 0))
       }
-      setShowBackToTop(scrollY > window.innerHeight * 0.9)
+      // Solo un botón a la vez: "bajar" al inicio, "subir" una vez que se ha bajado o al llegar al final.
+      const showUp = max > 24 && (scrollY > window.innerHeight * 0.9 || scrollY >= max - 24)
+      setShowBackToTop(showUp)
+      setShowScrollDown(max > 24 && !showUp)
     }
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(update)
@@ -5662,7 +5445,7 @@ export default function App() {
   const cartSyncReadyUserIdRef = useRef<number | null>(null)
   const cartSyncQueueRef = useRef<Promise<void>>(Promise.resolve())
 
-  const heroImages = prefersReducedMotion ? CONFIG.imagenes.slice(0, 1) : CONFIG.imagenes
+  const heroImages = prefersReducedMotion ? HERO_SLIDES.slice(0, 1) : HERO_SLIDES
 
   useGSAP((_, contextSafe) => {
     const root = appShellRef.current
@@ -6057,12 +5840,12 @@ export default function App() {
           console.warn('No fue posible cargar tu lista de deseos.', error)
         })
         if (user.role === 'admin' && getAdminSectionFromPath(window.location.pathname) !== 'dashboard') {
-          setAdminOpen(true)
+          openAdminWithIntro(user)
         }
       })
       .catch((error: unknown) => {
         if (getAdminSectionFromPath(window.location.pathname) !== 'dashboard') {
-          setAdminLoginOpen(true)
+          setAuthModalOpen(true)
           return
         }
         if (error instanceof Error && !error.message.includes('iniciar sesión')) {
@@ -6326,15 +6109,17 @@ export default function App() {
     revertOnUpdate: true,
   })
 
-  const addToCart = (product: Pick<CartItem, 'id' | 'name' | 'price' | 'priceLabel' | 'img'>) => {
+  const addToCart = (product: Pick<CartItem, 'id' | 'name' | 'price' | 'priceLabel' | 'img'> & { stock?: number }, quantity = 1) => {
+    const amount = Math.max(1, Math.floor(quantity))
+    const cap = typeof product.stock === 'number' && product.stock > 0 ? product.stock : Infinity
     setCartItems((prev) => {
       const existing = prev.find((i) => i.id === product.id)
-      if (existing) return prev.map((i) => (i.id === product.id ? { ...i, qty: i.qty + 1 } : i))
-      return [...prev, { id: product.id, name: product.name, price: product.price, priceLabel: product.priceLabel, img: product.img, qty: 1 }]
+      if (existing) return prev.map((i) => (i.id === product.id ? { ...i, qty: Math.min(cap, i.qty + amount) } : i))
+      return [...prev, { id: product.id, name: product.name, price: product.price, priceLabel: product.priceLabel, img: product.img, qty: Math.min(cap, amount) }]
     })
     playCartAddedSound()
     setAddedId(product.id)
-    setCartToast(`${product.name} se añadió al carrito`)
+    setCartToast(amount > 1 ? `${amount} × ${product.name} se añadieron al carrito` : `${product.name} se añadió al carrito`)
     if (cartToastTimeoutRef.current !== null) window.clearTimeout(cartToastTimeoutRef.current)
     cartToastTimeoutRef.current = window.setTimeout(() => {
       setCartToast('')
@@ -6358,16 +6143,18 @@ export default function App() {
     })
     if (user.role === 'client' && checkoutAfterAuth) setCheckoutOpen(true)
     setCheckoutAfterAuth(false)
-    if (user.role === 'admin') { setAdminLoginOpen(false); setAdminOpen(true) }
+    if (user.role === 'admin') openAdminWithIntro(user)
   }
 
-  const handleAdminLoginSuccess = (user: AuthUser) => {
-    setCurrentUser(user)
-    setAdminLoginOpen(false)
+  // Animación de bienvenida al entrar al panel de administración.
+  function openAdminWithIntro(user: AuthUser) {
+    if (adminIntroTimeoutRef.current !== null) window.clearTimeout(adminIntroTimeoutRef.current)
+    setAdminIntro(user.name.split(' ')[0] || user.name)
     setAdminOpen(true)
-    void refreshUserWishlist(user).catch((error: unknown) => {
-      window.alert(error instanceof Error ? error.message : 'No fue posible cargar tu lista de deseos.')
-    })
+    adminIntroTimeoutRef.current = window.setTimeout(() => {
+      setAdminIntro(null)
+      adminIntroTimeoutRef.current = null
+    }, prefersReducedMotion ? 600 : 1900)
   }
 
   const handleLogout = async () => {
@@ -6467,15 +6254,41 @@ export default function App() {
   }
 
   const followNavMenuLink = (link: NavMenuLink) => {
-    if (link.category) setActiveCategory(link.category)
+    if (link.category) {
+      setActiveCategory(link.category)
+      setSearchQuery('')
+      setPriceMin('')
+      setPriceMax('')
+      setPriceSort('relevancia')
+      setOnlyInStock(false)
+    }
+    if (link.partCategory) {
+      const part = PART_CATEGORIES.find((item) => item.title === link.partCategory)
+      if (part) setSelectedPartCategory(part)
+    }
     scrollTo(link.section)
     setActiveNavMenu(null)
   }
 
   const scrollTo = (sectionId: string) => {
     const el = document.getElementById(sectionId)
-    if (el) el.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth' })
+    if (el) {
+      window.requestAnimationFrame(() => {
+        const headerHeight = headerRef.current?.getBoundingClientRect().height ?? 0
+        const top = window.scrollY + el.getBoundingClientRect().top - headerHeight - 12
+        // GSAP refreshes scroll positions when carousel images load; an immediate jump survives those refreshes.
+        window.scrollTo({ top: Math.max(0, top), behavior: 'auto' })
+      })
+    }
     setMenuOpen(false)
+  }
+
+  const scrollDown = () => {
+    const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+    window.scrollTo({
+      top: Math.min(maxScroll, window.scrollY + window.innerHeight * 0.95),
+      behavior: 'auto',
+    })
   }
 
   const handleSearchToggle = () => {
@@ -6562,14 +6375,6 @@ export default function App() {
               </button>
 
               {/* User / Auth */}
-              {/* Admin shortcut — always visible */}
-              {!currentUser && (
-                <button
-                  onClick={() => setAdminLoginOpen(true)}
-                  title="Panel Administrador"
-                  className="hidden sm:flex p-2 rounded-full hover:bg-gray-100 transition-colors text-gray-500 hover:text-[#0D5C3A]"
-                />
-              )}
 
               {currentUser ? (
                 <div className="relative">
@@ -6808,7 +6613,7 @@ export default function App() {
             {heroImages.map((image, index) => (
               <div
                 key={image.src}
-                className="hero__slide store-hero__image-panel"
+                className={`hero__slide store-hero__image-panel ${image.leyenda ? 'hero__slide--leyenda' : ''}`}
                 data-hero-slide
                 role="group"
                 aria-roledescription="slide"
@@ -6823,6 +6628,14 @@ export default function App() {
                   decoding="async"
                   style={{ objectPosition: image.posicionFoco }}
                 />
+                {image.leyenda && (
+                  <div className="hero-legend-caption">
+                    <span className="hero-legend-caption__eyebrow"><ColombiaFlag className="colombia-flag--sm" /> Leyenda colombiana · {image.leyenda.pie}</span>
+                    <p className="hero-legend-caption__name">{image.leyenda.nombre}</p>
+                    <p className="hero-legend-caption__achievement">{image.leyenda.logro}</p>
+                    <p className="hero-legend-caption__credit">Foto: {image.leyenda.autor} · {image.leyenda.licencia} · Wikimedia Commons</p>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -6833,7 +6646,7 @@ export default function App() {
         <div className="store-hero__content max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl">
             <span className="store-hero__eyebrow mb-5 inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold uppercase tracking-[0.18em]">
-              <span className="store-hero__pulse" aria-hidden="true" />
+              <ColombiaFlag className="colombia-flag--sm" />
               DISEÑADAS PARA IR MÁS LEJOS
             </span>
             <h1
@@ -6850,6 +6663,7 @@ export default function App() {
               className="store-hero__description text-base sm:text-lg lg:text-xl leading-relaxed mb-8 sm:mb-10 max-w-xl"
             >
               Explora nuestra colección de bicicletas de ruta, montaña y urbanas de alto rendimiento.
+              Inspiradas en las montañas que forjaron a los escarabajos colombianos.
             </p>
             <div className="flex flex-wrap gap-4">
               <button
@@ -6871,6 +6685,21 @@ export default function App() {
           <button type="button" className="store-hero__scroll" onClick={() => scrollTo('productos')} aria-label="Ir al catálogo">
             <span />
           </button>
+          <div className="legends-ticker" aria-label="Orgullo colombiano: leyendas del ciclismo">
+            <div className="legends-ticker__track">
+              {[0, 1].map((copy) => (
+                <ul key={copy} className="legends-ticker__list" aria-hidden={copy === 1}>
+                  {LEYENDAS_COLOMBIA.map((item) => (
+                    <li key={item.nombre}>
+                      <ColombiaFlag className="colombia-flag--sm" />
+                      <strong>{item.nombre}</strong>
+                      <span>{item.logro}</span>
+                    </li>
+                  ))}
+                </ul>
+              ))}
+            </div>
+          </div>
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-2 lg:grid-cols-4 gap-6">
             {[
               { label: 'Modelos disponibles', value: 200, suffix: '+' },
@@ -6887,8 +6716,15 @@ export default function App() {
         </div>
       </section>
 
-      {/* ─── FEATURED PRODUCTS ────────────────────────────────────────────── */}
-      <section id="productos" ref={catalogRef} className="catalog-section py-12 sm:py-20 lg:py-28" style={CATALOG_STYLE}>
+      {/* ─── FEATURED PRODUCTS + PARTS: un solo fondo continuo e interactivo ── */}
+      <div
+        ref={storeCanvasRef}
+        className="store-canvas"
+        onPointerMove={handleCanvasPointer}
+        onPointerLeave={() => storeCanvasRef.current?.classList.remove('is-pointer-active')}
+      >
+      <div className="store-canvas__spot" aria-hidden="true" />
+      <section id="productos" ref={catalogRef} className="catalog-section store-canvas__section py-12 sm:py-20 lg:py-28" style={CATALOG_STYLE}>
         <div className="catalog-section__content max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-end justify-between gap-4 mb-8">
             <div data-reveal="left">
@@ -7003,15 +6839,13 @@ export default function App() {
                       alt={p.name}
                       width={800}
                       height={600}
-                      className={`catalog-card__image absolute inset-0 ${
-                        ALL_PRODUCTS.some((catalogProduct) => catalogProduct.id === p.id) ? '' : 'catalog-card__image--managed'
-                      }`}
+                      className="catalog-card__image absolute inset-0"
                       loading={index < 4 ? 'eager' : 'lazy'}
                       fetchPriority={index < 4 ? 'high' : 'auto'}
                       decoding="async"
                       onError={(event) => handleImageFallback(event, getBikeImageFallback(p.category))}
                     />
-                    <div className="catalog-card__overlay absolute inset-0 flex items-end justify-center pb-4">
+                    <div className="catalog-card__overlay absolute inset-0 flex items-center justify-center">
                       <div className="catalog-card__quick bg-white/95 backdrop-blur-sm rounded-full px-4 py-2 flex items-center gap-1.5 text-xs font-bold text-[#0D5C3A] shadow-lg">
                         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                           <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>
@@ -7061,7 +6895,9 @@ export default function App() {
                   <div className="catalog-card__content">
                     <span className="catalog-card__eyebrow">{p.category}</span>
                     <h3 className="catalog-card__title">{p.name}</h3>
-                    <p className="catalog-card__description line-clamp-2">{p.description}</p>
+                    <p className="catalog-card__description line-clamp-2">
+                      {p.description || `Bicicleta ${p.category.toLowerCase()} lista para rodar. Consulta especificaciones y disponibilidad en el detalle.`}
+                    </p>
                     {getCardSpecs(p.specs).length > 0 && (
                       <ul className="catalog-card__specs" aria-label="Características principales">
                         {getCardSpecs(p.specs).map((spec) => (
@@ -7069,14 +6905,18 @@ export default function App() {
                         ))}
                       </ul>
                     )}
-                    <div className="catalog-card__purchase mt-auto flex items-center justify-between gap-2">
-                      <span className="flex flex-col">
-                        <span className="text-base font-black text-[#F8FAFC]">{p.priceLabel}</span>
-                      </span>
+                    <div className="catalog-card__purchase mt-auto">
+                      <div className="catalog-card__price-row">
+                        <span className="catalog-card__price">{p.priceLabel}</span>
+                      </div>
+                      <div className="catalog-card__actions">
                       <button
-                        onClick={() => p.stock > 0 && addToCart(p)}
+                        onClick={() => {
+                          if (p.stock === 0) return
+                          addToCart(p)
+                        }}
                         disabled={p.stock === 0}
-                        className={`catalog-card__add-button min-h-11 h-11 w-36 flex-none justify-center whitespace-nowrap text-white text-xs font-bold rounded-full transition-all duration-200 tracking-wide flex items-center gap-1.5 ${
+                        className={`catalog-card__add-button min-h-11 h-11 flex-1 justify-center whitespace-nowrap text-white text-xs font-bold rounded-full transition-all duration-200 tracking-wide flex items-center gap-1.5 ${
                           p.stock === 0
                             ? 'bg-gray-300 opacity-60 cursor-not-allowed'
                             : addedId === p.id
@@ -7096,6 +6936,7 @@ export default function App() {
                           </span>
                         )}
                       </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -7107,7 +6948,7 @@ export default function App() {
       </section>
 
       {/* ─── PARTS & COMPONENTS ─────────────────────────────────────────── */}
-      <section id="repuestos" className="py-12 sm:py-20 lg:py-28 bg-white">
+      <section id="repuestos" className="store-canvas__section py-12 sm:py-20 lg:py-28">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl mb-12" data-reveal="left">
             <span className="section-eyebrow text-[#0D5C3A] text-xs font-bold tracking-[0.2em] uppercase block mb-3">Todo para tu bicicleta</span>
@@ -7115,7 +6956,7 @@ export default function App() {
               Repuestos y Partes
             </h2>
             <p className="text-gray-500 leading-relaxed">
-              Encuentra componentes confiables para mantenimiento, reparación y mejoras. Te ayudamos a elegir la pieza compatible con tu bicicleta.
+              Encuentra llantas, transmisión, frenos y otros componentes para tu bicicleta.
             </p>
           </div>
 
@@ -7159,65 +7000,11 @@ export default function App() {
 
         </div>
       </section>
-
-      {/* ─── SERVICES ────────────────────────────────────────────────────── */}
-      <section id="servicios" className="service-section py-20 lg:py-28 bg-[#1A1A1A] text-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-14" data-reveal>
-            <span className="section-eyebrow service-section__accent text-[#1A8A5A] text-xs font-bold tracking-[0.2em] uppercase block mb-3">Nuestro Taller</span>
-            <h2 className="text-4xl lg:text-5xl font-black" style={{ fontFamily: 'Montserrat, sans-serif' }}>
-              Servicios de Taller<br className="hidden lg:block" /> y Mantenimiento
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {SERVICES.map((s, serviceIndex) => (
-              <button
-                key={s.title}
-                data-reveal
-                style={{ '--reveal-i': serviceIndex } as React.CSSProperties}
-                onMouseMove={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect()
-                  event.currentTarget.style.setProperty('--mx', `${event.clientX - rect.left}px`)
-                  event.currentTarget.style.setProperty('--my', `${event.clientY - rect.top}px`)
-                }}
-                onClick={() => runPrimaryTransition('Abriendo agenda de servicio…', () => setSelectedService(s))}
-                className="service-card bg-white/5 border border-white/10 rounded-2xl p-7 hover:border-[#0D5C3A] hover:bg-[#0D5C3A]/10 transition-all duration-300 group text-left"
-              >
-                <div className="service-section__accent mb-5 group-hover:text-white transition-colors"><span className="service-card__icon">{s.icon}</span></div>
-                <h3 className="service-section__title font-black text-lg mb-2" style={{ fontFamily: 'Montserrat, sans-serif' }}>{s.title}</h3>
-                <p className="service-section__description text-gray-400 text-sm leading-relaxed mb-4">{s.desc}</p>
-                <span className="service-section__accent font-black text-lg">{s.price}</span>
-                {s.title !== 'Envío Express' && (
-                  <div className="service-card__cta service-section__accent mt-4 flex items-center gap-1.5 text-xs font-semibold">
-                    Agendar cita
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-                      <path d="M5 12h14M12 5l7 7-7 7" />
-                    </svg>
-                  </div>
-                )}
-              </button>
-            ))}
-          </div>
-
-          <div data-reveal="zoom" className="service-banner mt-12 bg-[#0D5C3A] rounded-2xl p-8 flex flex-col md:flex-row items-center justify-between gap-6">
-            <div>
-              <h3 className="font-black text-2xl mb-1" style={{ fontFamily: 'Montserrat, sans-serif' }}>¿Tu bici necesita atención?</h3>
-              <p className="text-green-200 text-sm">Agenda tu cita en minutos. Atención de lunes a sábado.</p>
-            </div>
-            <button
-              onClick={() => runPrimaryTransition('Preparando tu agenda…', () => setSelectedService(SERVICES[0]))}
-              className="brand-shine bg-white text-[#0D5C3A] font-black px-8 py-3.5 rounded-full hover:bg-gray-100 hover:-translate-y-0.5 transition-all text-sm tracking-wide uppercase whitespace-nowrap"
-            >
-              Agendar Servicio
-            </button>
-          </div>
-        </div>
-      </section>
+      </div>
 
       <footer className="site-footer bg-[#1A1A1A] text-gray-400 pt-16 pb-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-10 mb-14">
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-10 mb-14">
             <div className="col-span-2 md:col-span-1" data-reveal>
               <div className="mb-3"><BSLogo size={64} dark withBackground={false} /></div>
               <p className="text-sm leading-relaxed text-gray-500">Tu tienda de bicicletas de confianza. Equipos de alto rendimiento para cada tipo de ruta.</p>
@@ -7225,7 +7012,6 @@ export default function App() {
 
             {[
               { title: 'Explorar', links: ['Bicicletas de Ruta', 'Bicicletas de Montaña', 'Urbanas', 'Accesorios'] },
-              { title: 'Servicios', links: ['Mantenimiento', 'Ensamble', 'Reparaciones', 'Asesoría', 'Envíos'] },
             ].map((col, colIndex) => (
               <div key={col.title} data-reveal style={{ '--reveal-i': colIndex + 1 } as React.CSSProperties}>
                 <h4 className="text-white font-black text-sm mb-4 tracking-wide" style={{ fontFamily: 'Montserrat, sans-serif' }}>{col.title}</h4>
@@ -7233,7 +7019,7 @@ export default function App() {
                   {col.links.map((l) => (
                     <li key={l}>
                       <button
-                        onClick={() => scrollTo(col.title === 'Servicios' ? 'servicios' : 'productos')}
+                        onClick={() => scrollTo('productos')}
                         className="site-footer__link text-sm hover:text-[#1A8A5A] transition-colors text-left"
                       >
                         {l}
@@ -7251,16 +7037,6 @@ export default function App() {
               <button onClick={() => setLegalModal('terminos')} className="site-footer__link hover:text-[#1A8A5A] transition-colors">Términos y Condiciones</button>
               <button onClick={() => setLegalModal('privacidad')} className="site-footer__link hover:text-[#1A8A5A] transition-colors">Política de Privacidad</button>
               <button onClick={() => setLegalModal('cookies')} className="site-footer__link hover:text-[#1A8A5A] transition-colors">Cookies</button>
-              <button
-                onClick={() => setAdminLoginOpen(true)}
-                className="site-footer__link flex items-center gap-1.5 hover:text-[#1A8A5A] transition-colors border border-white/10 hover:border-[#1A8A5A]/40 rounded-lg px-3 py-1.5"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-3.5 h-3.5">
-                  <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
-                  <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
-                </svg>
-                Admin
-              </button>
             </div>
           </div>
         </div>
@@ -7268,9 +7044,22 @@ export default function App() {
 
       <button
         type="button"
+        aria-label="Bajar una pantalla"
+        title="Bajar una pantalla"
+        aria-hidden={!showScrollDown}
+        tabIndex={showScrollDown ? 0 : -1}
+        onClick={scrollDown}
+        className={`back-to-top back-to-down ${showScrollDown ? 'is-visible' : ''}`}
+      >
+        <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m7-7-7 7-7-7" /></svg>
+      </button>
+      <button
+        type="button"
         aria-label="Volver arriba"
+        title="Volver arriba"
+        aria-hidden={!showBackToTop}
         tabIndex={showBackToTop ? 0 : -1}
-        onClick={() => window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' })}
+        onClick={() => window.scrollTo({ top: 0, behavior: 'auto' })}
         className={`back-to-top ${showBackToTop ? 'is-visible' : ''}`}
       >
         <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
@@ -7299,11 +7088,6 @@ export default function App() {
           else { setCheckoutOpen(true) }
         }}
       />
-      <ServiceModal
-        service={selectedService}
-        products={storeProducts}
-        onClose={() => setSelectedService(null)}
-      />
       <PartsModal
         key={selectedPartCategory?.title ?? 'closed'}
         category={selectedPartCategory}
@@ -7313,7 +7097,7 @@ export default function App() {
       <ProductDetailModal
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
-        onAddToCart={(p) => { addToCart(p); }}
+        onAddToCart={(p, qty) => { addToCart(p, qty) }}
         onToggleWishlist={toggleWishlist}
         inWishlist={selectedProduct ? wishlist.includes(selectedProduct.id) : false}
       />
@@ -7329,17 +7113,12 @@ export default function App() {
         />
       )}
       {ordersModalOpen && currentUser && <MyOrdersModal onClose={() => setOrdersModalOpen(false)} />}
-      {adminLoginOpen && !adminOpen && (
-        <AdminLoginPage
-          onSuccess={handleAdminLoginSuccess}
-          onBack={() => setAdminLoginOpen(false)}
-        />
-      )}
       {adminOpen && currentUser?.role === 'admin' && (
         <AdminPanel
           onClose={() => setAdminOpen(false)}
           darkMode={darkMode}
           onToggleTheme={() => setDarkMode((enabled) => !enabled)}
+          entering={adminIntro !== null}
         />
       )}
 
@@ -7362,6 +7141,22 @@ export default function App() {
       {legalModal === 'terminos' && <TerminosModal onClose={() => setLegalModal(null)} />}
       {legalModal === 'privacidad' && <PrivacidadModal onClose={() => setLegalModal(null)} />}
       {legalModal === 'cookies' && <CookiesModal onClose={() => setLegalModal(null)} />}
+      {adminIntro && adminOpen && (
+        <div className="admin-intro fixed inset-0 z-[210] flex items-center justify-center overflow-hidden" role="status" aria-live="polite">
+          <div className="admin-intro__glow" aria-hidden="true" />
+          <div className="admin-intro__content relative flex flex-col items-center px-6 text-center text-white">
+            <div className="admin-intro__badge mb-6 flex h-20 w-20 items-center justify-center rounded-3xl bg-white/10 ring-1 ring-white/25">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="admin-intro__icon h-10 w-10" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" />
+              </svg>
+            </div>
+            <p className="admin-intro__eyebrow text-xs font-bold uppercase tracking-[0.3em] text-emerald-200">Panel de administración</p>
+            <h2 className="admin-intro__title mt-3 text-3xl font-black sm:text-4xl" style={{ fontFamily: 'Montserrat, sans-serif' }}>Bienvenido, {adminIntro}</h2>
+            <div className="admin-intro__bar mt-8 h-1 w-48 overflow-hidden rounded-full bg-white/15" aria-hidden="true"><span /></div>
+          </div>
+        </div>
+      )}
       {pageTransition && (
         <div className="store-transition-screen fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/25 p-4 backdrop-blur-[2px]" role="status" aria-live="polite">
           <div className="store-transition-screen__card flex min-w-64 flex-col items-center rounded-2xl border px-8 py-7 text-center shadow-2xl">
