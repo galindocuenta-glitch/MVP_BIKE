@@ -1,6 +1,6 @@
 -- Esquema completo de BS Bike Store (instalación nueva).
 -- Orden de ejecución:  1) 01_schema.sql   2) 02_seed.sql   3) pnpm run admin:create (en Backend/)
--- Orden de tablas: users, offers, products, orders, order_items, invoices, service_appointments.
+-- Orden de tablas: users, products, orders, order_items, invoices, service_appointments.
 CREATE DATABASE IF NOT EXISTS bs_bike_store
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_0900_ai_ci;
@@ -67,18 +67,6 @@ PREPARE drop_auth_version_stmt FROM @drop_auth_version_sql;
 EXECUTE drop_auth_version_stmt;
 DEALLOCATE PREPARE drop_auth_version_stmt;
 
-CREATE TABLE IF NOT EXISTS offers (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  title VARCHAR(120) NOT NULL,
-  discount TINYINT UNSIGNED NOT NULL,
-  code VARCHAR(40) NOT NULL UNIQUE,
-  valid_from DATE NOT NULL DEFAULT '2000-01-01',
-  valid_until DATE NULL,
-  active BOOLEAN NOT NULL DEFAULT TRUE,
-  CONSTRAINT chk_offers_discount CHECK (discount BETWEEN 1 AND 100),
-  INDEX idx_offers_active (active, valid_from, valid_until)
-) ENGINE=InnoDB;
-
 CREATE TABLE IF NOT EXISTS products (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(180) NOT NULL,
@@ -89,14 +77,11 @@ CREATE TABLE IF NOT EXISTS products (
   image_url MEDIUMTEXT NULL,
   gallery JSON NOT NULL,
   specs JSON NOT NULL,
-  offer_id BIGINT UNSIGNED NULL,
   badge VARCHAR(80) NULL,
   sold_count INT UNSIGNED NOT NULL DEFAULT 0,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT fk_products_offer FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE SET NULL,
-  INDEX idx_products_offer (offer_id),
   INDEX idx_products_catalog (active, category, price),
   INDEX idx_products_popular (active, sold_count)
 ) ENGINE=InnoDB;

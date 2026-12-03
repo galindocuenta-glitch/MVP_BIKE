@@ -117,11 +117,6 @@ function toSafeAmount(value: bigint): number {
   return Number(value)
 }
 
-function calculateDiscountedUnitPrice(price: number | string, discount: number): number {
-  const amount = (BigInt(price) * BigInt(100 - discount) + 50n) / 100n
-  return toSafeAmount(amount)
-}
-
 function calculateTax(subtotal: bigint, taxRatePercent: number): bigint {
   const rate = BigInt(taxRatePercent)
   return (subtotal * rate + 50n) / 100n
@@ -156,12 +151,6 @@ const sessionCookieOptions = {
   sameSite: 'lax' as const,
   path: '/api',
 }
-const activeOfferJoin = `
-  LEFT JOIN offers active_offer ON active_offer.id = p.offer_id
-    AND active_offer.active = 1 AND active_offer.valid_from <= CURRENT_DATE()
-    AND (active_offer.valid_until IS NULL OR active_offer.valid_until >= CURRENT_DATE())
-`
-
 router.get('/health', asyncRoute(async (_req, res) => {
   await pool.query('SELECT 1')
   res.json({ status: 'ok', database: 'connected' })
@@ -454,10 +443,7 @@ router.get('/wishlist/:userId', requireAuth, asyncRoute(async (req, res) => {
   const sessionUser = req.user
   if (!sessionUser || userId !== sessionUser.id) throw new HttpError(403, 'No tienes acceso a esta lista de deseos.')
   const [items] = await pool.execute<RowDataPacket[]>(
-    `SELECT p.id, p.name, p.category, p.price AS originalPrice,
-      COALESCE(ROUND(p.price * (100 - COALESCE(active_offer.discount, 0)) / 100), p.price) AS price,
-      active_offer.id AS offerId, active_offer.title AS offerTitle,
-      active_offer.discount AS offerDiscount, p.stock, p.description, p.image_url AS img,
+    `SELECT p.id, p.name, p.category, p.price, p.stock, p.description, p.image_url AS img,
       p.gallery, p.specs, p.badge, p.sold_count AS soldCount,
       p.created_at AS createdAt
      FROM users u
@@ -466,7 +452,6 @@ router.get('/wishlist/:userId', requireAuth, asyncRoute(async (req, res) => {
        product_id BIGINT UNSIGNED PATH '$'
      )) wishlist_item ON TRUE
      JOIN products p ON p.id = wishlist_item.product_id
-     ${activeOfferJoin}
      WHERE u.id = ? AND p.active = 1
      ORDER BY wishlist_item.wishlist_position DESC`,
     [userId],
@@ -767,165 +752,6 @@ router.patch('/admin/clients/:id/active', requireAuth, requireAdmin, asyncRoute(
   res.json({ id, active })
 }))
 
-router.get('/admin/offers', requireAuth, requireAdmin, asyncRoute(async (_req, res) => {
-  const [offers] = await pool.execute<RowDataPacket[]>(
-    `SELECT id, title, discount, code,
-      DATE_FORMAT(valid_from, '%Y-%m-%d') AS validFrom,
-      DATE_FORMAT(valid_until, '%Y-%m-%d') AS validUntil, active,
-      COALESCE((SELECT JSON_ARRAYAGG(p.id) FROM products p WHERE p.offer_id = offers.id), JSON_ARRAY()) AS productIds
-     FROM offers ORDER BY id DESC LIMIT 200`,
-  )
-  res.json({ items: offers })
-}))
-
-const offerSchema = z.object({
-  title: z.string().trim().min(2).max(120),
-  discount: z.number().int().min(1).max(100),
-  code: z.string().trim().min(2).max(40).transform((code) => code.toUpperCase()),
-  validFrom: z.iso.date(),
-  validUntil: z.union([z.iso.date(), z.literal('')]).optional(),
-  productIds: z.array(z.number().int().positive()).min(1).max(500)
-    .refine((ids) => new Set(ids).size === ids.length, 'No repitas productos en una oferta.'),
-}).superRefine((offer, context) => {
-  if (offer.validUntil && offer.validUntil < offer.validFrom) {
-    context.addIssue({ code: 'custom', path: ['validUntil'], message: 'La fecha final debe ser igual o posterior a la inicial.' })
-  }
-})
-
-async function validateOfferProducts(
-  productIds: number[],
-  connection: Awaited<ReturnType<typeof pool.getConnection>>,
-  currentOfferId?: number,
-): Promise<void> {
-  const placeholders = productIds.map(() => '?').join(', ')
-  const [products] = await connection.execute<(RowDataPacket & { id: number })[]>(
-    `SELECT id FROM products WHERE id IN (${placeholders}) ORDER BY id FOR UPDATE`,
-    productIds,
-  )
-  if (products.length !== productIds.length) throw new HttpError(400, 'Uno o más productos de la oferta no existen.')
-  const offerCondition = currentOfferId === undefined ? '' : 'AND p.offer_id <> ?'
-  const [conflicts] = await connection.execute<(RowDataPacket & { id: number })[]>(
-    `SELECT p.id FROM products p
-     JOIN offers o ON o.id = p.offer_id
-     WHERE p.id IN (${placeholders}) ${offerCondition}
-       AND o.active = 1 AND o.valid_from <= CURRENT_DATE()
-       AND (o.valid_until IS NULL OR o.valid_until >= CURRENT_DATE())
-     LIMIT 1`,
-    currentOfferId === undefined ? productIds : [...productIds, currentOfferId],
-  )
-  if (conflicts.length) {
-    throw new HttpError(409, 'Este producto ya tiene una oferta activa. Desactívala o elimínala antes de asignar o activar una nueva.')
-  }
-}
-
-router.post('/admin/offers', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
-  const offer = offerSchema.parse(req.body)
-  const connection = await pool.getConnection()
-  try {
-    await connection.beginTransaction()
-    await validateOfferProducts(offer.productIds, connection)
-    const [result] = await connection.execute<ResultSetHeader>(
-      'INSERT INTO offers (title, discount, code, valid_from, valid_until) VALUES (?, ?, ?, ?, ?)',
-      [offer.title, offer.discount, offer.code, offer.validFrom, offer.validUntil || null],
-    )
-    await connection.execute(
-      `UPDATE products SET offer_id = ? WHERE id IN (${offer.productIds.map(() => '?').join(', ')})`,
-      [result.insertId, ...offer.productIds],
-    )
-    await connection.commit()
-    res.status(201).json({ id: result.insertId, ...offer, validUntil: offer.validUntil || '', active: true })
-  } catch (error) {
-    await connection.rollback()
-    throw error
-  } finally {
-    connection.release()
-  }
-}))
-
-router.patch('/admin/offers/:id', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
-  const id = z.coerce.number().int().positive().parse(req.params.id)
-  const offer = offerSchema.parse(req.body)
-  const connection = await pool.getConnection()
-  try {
-    await connection.beginTransaction()
-    const [existingOffers] = await connection.execute<(RowDataPacket & { active: number })[]>(
-      'SELECT active FROM offers WHERE id = ? FOR UPDATE',
-      [id],
-    )
-    const existingOffer = existingOffers[0]
-    if (!existingOffer) throw new HttpError(404, 'No encontramos esa oferta.')
-    await validateOfferProducts(offer.productIds, connection, id)
-    await connection.execute<ResultSetHeader>(
-      'UPDATE offers SET title = ?, discount = ?, code = ?, valid_from = ?, valid_until = ? WHERE id = ?',
-      [offer.title, offer.discount, offer.code, offer.validFrom, offer.validUntil || null, id],
-    )
-    await connection.execute(
-      `UPDATE products SET offer_id = NULL WHERE offer_id = ? AND id NOT IN (${offer.productIds.map(() => '?').join(', ')})`,
-      [id, ...offer.productIds],
-    )
-    await connection.execute(
-      `UPDATE products SET offer_id = ? WHERE id IN (${offer.productIds.map(() => '?').join(', ')})`,
-      [id, ...offer.productIds],
-    )
-    await connection.commit()
-    res.json({ id, ...offer, validUntil: offer.validUntil || '', active: Boolean(existingOffer.active) })
-  } catch (error) {
-    await connection.rollback()
-    throw error
-  } finally {
-    connection.release()
-  }
-}))
-
-router.patch('/admin/offers/:id/active', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
-  const id = z.coerce.number().int().positive().parse(req.params.id)
-  const { active } = z.object({ active: z.boolean() }).parse(req.body)
-  const connection = await pool.getConnection()
-  try {
-    await connection.beginTransaction()
-    const [offers] = await connection.execute<RowDataPacket[]>(
-      'SELECT id FROM offers WHERE id = ? FOR UPDATE',
-      [id],
-    )
-    if (!offers.length) throw new HttpError(404, 'No encontramos esa oferta.')
-    if (!active) {
-      await connection.execute('SELECT id FROM products WHERE offer_id = ? ORDER BY id FOR UPDATE', [id])
-      await connection.execute('UPDATE products SET offer_id = NULL WHERE offer_id = ?', [id])
-    }
-    await connection.execute('UPDATE offers SET active = ? WHERE id = ?', [active, id])
-    await connection.commit()
-    res.json({ id, active })
-  } catch (error) {
-    await connection.rollback()
-    throw error
-  } finally {
-    connection.release()
-  }
-}))
-
-router.delete('/admin/offers/:id', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
-  const id = z.coerce.number().int().positive().parse(req.params.id)
-  const connection = await pool.getConnection()
-  try {
-    await connection.beginTransaction()
-    const [offers] = await connection.execute<RowDataPacket[]>(
-      'SELECT id FROM offers WHERE id = ? FOR UPDATE',
-      [id],
-    )
-    if (!offers.length) throw new HttpError(404, 'No encontramos esa oferta.')
-    await connection.execute('SELECT id FROM products WHERE offer_id = ? ORDER BY id FOR UPDATE', [id])
-    await connection.execute('UPDATE products SET offer_id = NULL WHERE offer_id = ?', [id])
-    await connection.execute('UPDATE offers SET active = 0 WHERE id = ?', [id])
-    await connection.commit()
-    res.status(204).end()
-  } catch (error) {
-    await connection.rollback()
-    throw error
-  } finally {
-    connection.release()
-  }
-}))
-
 router.get('/products', asyncRoute(async (req, res) => {
   const querySchema = z.object({
     category: z.string().trim().max(80).optional(),
@@ -946,7 +772,7 @@ router.get('/products', asyncRoute(async (req, res) => {
     conditions.push('(p.name LIKE ? OR p.description LIKE ?)')
     values.push(`%${querySchema.search}%`, `%${querySchema.search}%`)
   }
-  const effectivePrice = 'COALESCE(ROUND(p.price * (100 - COALESCE(active_offer.discount, 0)) / 100), p.price)'
+  const effectivePrice = 'p.price'
   if (querySchema.minPrice !== undefined) { conditions.push(`${effectivePrice} >= ?`); values.push(querySchema.minPrice) }
   if (querySchema.maxPrice !== undefined) { conditions.push(`${effectivePrice} <= ?`); values.push(querySchema.maxPrice) }
   const orderBy = {
@@ -959,18 +785,16 @@ router.get('/products', asyncRoute(async (req, res) => {
   const where = conditions.join(' AND ')
   const offset = (querySchema.page - 1) * querySchema.limit
   const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT p.id, p.name, p.category, p.price AS originalPrice,
-      ${effectivePrice} AS price, active_offer.id AS offerId,
-      active_offer.title AS offerTitle, active_offer.discount AS offerDiscount,
+    `SELECT p.id, p.name, p.category, ${effectivePrice} AS price,
       p.stock, p.description, p.image_url AS img, p.gallery, p.specs, p.badge,
       p.sold_count AS soldCount,
       p.created_at AS createdAt
-     FROM products p ${activeOfferJoin}
+     FROM products p
      WHERE ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
     [...values, querySchema.limit, offset],
   )
   const [countRows] = await pool.execute<(RowDataPacket & { total: number })[]>(
-    `SELECT COUNT(*) AS total FROM products p ${activeOfferJoin} WHERE ${where}`,
+    `SELECT COUNT(*) AS total FROM products p WHERE ${where}`,
     values,
   )
   res.json({ items: rows, page: querySchema.page, limit: querySchema.limit, total: countRows[0].total })
@@ -979,13 +803,10 @@ router.get('/products', asyncRoute(async (req, res) => {
 router.get('/products/:id', asyncRoute(async (req, res) => {
   const id = z.coerce.number().int().positive().parse(req.params.id)
   const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT p.id, p.name, p.category, p.price AS originalPrice,
-      COALESCE(ROUND(p.price * (100 - COALESCE(active_offer.discount, 0)) / 100), p.price) AS price,
-      active_offer.id AS offerId, active_offer.title AS offerTitle,
-      active_offer.discount AS offerDiscount, p.stock, p.description, p.image_url AS img,
+    `SELECT p.id, p.name, p.category, p.price, p.stock, p.description, p.image_url AS img,
       p.gallery, p.specs, p.badge, p.sold_count AS soldCount,
       p.created_at AS createdAt
-     FROM products p ${activeOfferJoin} WHERE p.id = ? AND p.active = 1 LIMIT 1`,
+     FROM products p WHERE p.id = ? AND p.active = 1 LIMIT 1`,
     [id],
   )
   if (!rows[0]) throw new HttpError(404, 'No encontramos ese producto.')
@@ -1029,11 +850,8 @@ router.delete('/products/:id', requireAuth, requireAdmin, asyncRoute(async (req,
 router.get('/admin/products', requireAuth, requireAdmin, asyncRoute(async (_req, res) => {
   const [products] = await pool.execute<RowDataPacket[]>(
     `SELECT p.id, p.name, p.category, p.price, p.stock, p.description, p.image_url AS img,
-      p.gallery, p.specs, p.badge, p.active, p.sold_count AS soldCount,
-      p.offer_id AS offerId, o.title AS offerTitle,
-      (o.active = 1 AND o.valid_from <= CURRENT_DATE()
-        AND (o.valid_until IS NULL OR o.valid_until >= CURRENT_DATE())) AS offerIsCurrent
-     FROM products p LEFT JOIN offers o ON o.id = p.offer_id
+      p.gallery, p.specs, p.badge, p.active, p.sold_count AS soldCount
+     FROM products p
      ORDER BY p.created_at DESC LIMIT 100`,
   )
   res.json({ items: products })
@@ -1078,13 +896,9 @@ router.post('/orders', requireAuth, asyncRoute(async (req, res) => {
       name: string
       price: number | string
       stock: number
-      discount: number | null
     })[]>(
-      `SELECT p.id, p.name, p.price, p.stock, active_offer.discount
+      `SELECT p.id, p.name, p.price, p.stock
        FROM products p
-       LEFT JOIN offers active_offer ON active_offer.id = p.offer_id
-         AND active_offer.active = 1 AND active_offer.valid_from <= CURRENT_DATE()
-         AND (active_offer.valid_until IS NULL OR active_offer.valid_until >= CURRENT_DATE())
        WHERE p.active = 1 AND p.id IN (${productIds.map(() => '?').join(', ')})
        ORDER BY p.id FOR UPDATE`,
       productIds,
@@ -1106,7 +920,7 @@ router.post('/orders', requireAuth, asyncRoute(async (req, res) => {
     for (const item of normalizedItems) {
       const product = productsById.get(item.productId)
       if (!product) throw new HttpError(400, `El producto ${item.productId} ya no está disponible.`)
-      const unitPrice = calculateDiscountedUnitPrice(product.price, Number(product.discount ?? 0))
+      const unitPrice = toSafeAmount(BigInt(product.price))
       await connection.execute(
         `INSERT INTO order_items (order_id, product_id, product_name, unit_price, quantity)
          VALUES (?, ?, ?, ?, ?)

@@ -43,7 +43,7 @@ const PRODUCTS = [
     specs:[{l:'Marco',v:'Torayca T1100 3K Carbon'},{l:'Transmisión',v:'SRAM Red AXS 12v'},{l:'Ruedas',v:'Zipp 454 NSW'},{l:'Peso',v:'7.0 kg'}],
     gallery:['https://picsum.photos/seed/bike7/800/600','https://picsum.photos/seed/bike7a/800/600']
   },
-  { id:8,  name:'Canyon Aeroad CFR',               category:'Ruta',        price:22400000, stock:3,  badge:'OFERTA', img:'https://picsum.photos/seed/bike8/400/300',
+  { id:8,  name:'Canyon Aeroad CFR',               category:'Ruta',        price:22400000, stock:3,  badge:null, img:'https://picsum.photos/seed/bike8/400/300',
     description:'La Canyon Aeroad CFR es la bicicleta aerodinámica definitiva. Marco de carbono CFR integrado, Shimano Dura-Ace Di2, ruedas Zipp 808.',
     specs:[{l:'Marco',v:'VCLS 2.0 CFR Carbon'},{l:'Transmisión',v:'Shimano Dura-Ace Di2 12v'},{l:'Ruedas',v:'Zipp 808 NSW'},{l:'Peso',v:'6.9 kg'}],
     gallery:['https://picsum.photos/seed/bike8/800/600','https://picsum.photos/seed/bike8a/800/600']
@@ -78,7 +78,7 @@ const PRODUCTS = [
     specs:[{l:'Marco',v:'A1 Premium Aluminio'},{l:'Frenos',v:'Shimano Hidráulico'},{l:'Rin',v:'24"'},{l:'Transmisión',v:'Shimano 8v'}],
     gallery:['https://picsum.photos/seed/bike14/800/600','https://picsum.photos/seed/bike14a/800/600']
   },
-  { id:15, name:'Giant ARX 24',                    category:'Infantil',    price:1650000,  stock:6,  badge:'OFERTA', img:'https://picsum.photos/seed/bike15/400/300',
+  { id:15, name:'Giant ARX 24',                    category:'Infantil',    price:1650000,  stock:6,  badge:null, img:'https://picsum.photos/seed/bike15/400/300',
     description:'La Giant ARX 24 es una bicicleta de carretera para niños con marco ALUXX, SRAM 8v y frenos de disco mecánico.',
     specs:[{l:'Marco',v:'ALUXX Aluminio'},{l:'Frenos',v:'Tektro Disco Mecánico'},{l:'Rin',v:'24"'},{l:'Transmisión',v:'SRAM 8v'}],
     gallery:['https://picsum.photos/seed/bike15/800/600','https://picsum.photos/seed/bike15a/800/600']

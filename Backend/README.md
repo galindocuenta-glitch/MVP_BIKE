@@ -64,7 +64,6 @@ Al confirmar el checkout, el pedido pasa de `cart` a `paid` y se generan la fact
 - `GET /api/orders/:id` (el cliente solo puede consultar sus propios pedidos)
 - Confirmación manual de pagos en efectivo por un administrador: `POST /api/orders/:id/confirm-payment`. Confirma la factura únicamente después de recibir el dinero; el cliente verá `Pago confirmado` en su historial.
 - Usuarios administradores persistentes: `GET/POST /api/admin/users` y `PATCH /api/admin/users/:id/active`.
-- Ofertas persistentes: `GET/POST /api/admin/offers`, `PATCH /api/admin/offers/:id`, `PATCH /api/admin/offers/:id/active` y `DELETE /api/admin/offers/:id` (archivo lógico, sin borrar historial); cada oferta debe asociarse a uno o más productos.
 - Citas de taller (administrador): `GET /api/admin/appointments` y `PATCH /api/admin/appointments/:id/status`; estados `pending`, `in_progress`, `completed` y `cancelled`.
 - Historial de compras por cliente (administrador): `GET /api/admin/customers/:userId/orders`.
 - Administración con cookie de sesión y rol `admin`: `GET /api/admin/products`, `POST/PATCH /api/products`, `GET/POST /api/admin/clients`, `PATCH /api/admin/clients/:id/active`, `GET /api/orders` y `PATCH /api/orders/:id/status`.

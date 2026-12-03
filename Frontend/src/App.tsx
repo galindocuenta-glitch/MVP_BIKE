@@ -39,7 +39,6 @@ import {
 } from './image-library'
 import { apiRequest, ApiRequestError } from './api'
 import { downloadXlsx } from './xlsx'
-import { isOfferExpired } from './offers'
 import {
   isOrderAwaitingAttention,
   isOrderAwaitingDelivery,
@@ -507,7 +506,7 @@ const NAV_MENU_CONTENT: Record<string, NavMenuContent> = {
       { heading: 'Para cada ciclista', links: [
         { label: 'Bicicletas eléctricas', section: 'productos', category: 'Eléctrica' },
         { label: 'Bicicletas infantiles', section: 'productos', category: 'Infantil' },
-        { label: 'Ofertas y destacados', section: 'productos', category: 'Todas' },
+        { label: 'Bicicletas destacadas', section: 'productos', category: 'Todas' },
       ] },
     ],
     featured: {
@@ -566,10 +565,6 @@ interface Product {
   name: string
   category: string
   price: number
-  originalPrice?: number
-  offerDiscount?: number | null
-  offerTitle?: string | null
-  offerId?: number | null
   priceLabel: string
   img: string
   badge: string | null
@@ -1218,13 +1213,9 @@ function ProductDetailModal({
               {/* Price + actions */}
               <div className="mt-auto">
                 <div className="flex items-baseline gap-2 mb-3">
-                  {product.offerDiscount && product.originalPrice && (
-                    <span className="text-sm text-gray-400 line-through">${product.originalPrice.toLocaleString('es-CO')}</span>
-                  )}
                   <span className="text-3xl font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>
                     {product.priceLabel}
                   </span>
-                  {product.offerDiscount && <span className="text-xs font-bold text-emerald-700">-{product.offerDiscount}%</span>}
                   <span className="text-xs text-gray-400">COP · IVA incluido</span>
                 </div>
 
@@ -3422,7 +3413,7 @@ function AdminLoginPage({ onSuccess, onBack }: { onSuccess: (user: AuthUser) => 
 
 // ─── Admin Panel ──────────────────────────────────────────────────────────────
 
-type AdminSection = 'dashboard' | 'productos' | 'ofertas' | 'inventario' | 'usuarios' | 'clientes' | 'reportes' | 'pedidos' | 'taller'
+type AdminSection = 'dashboard' | 'productos' | 'inventario' | 'usuarios' | 'clientes' | 'reportes' | 'pedidos' | 'taller'
 type DashboardOrdersFilter = 'todos' | 'por-atender' | 'pendiente' | 'por-entregar' | 'en_proceso' | 'entregado'
 type DashboardActiveFilter = 'all' | 'active'
 type InventoryStockFilter = 'all' | 'critical' | 'empty'
@@ -3491,7 +3482,6 @@ const MOCK_ORDERS = [
 
 interface AdminProduct {
   id: number; name: string; category: string; price: number; stock: number; img: string; active: boolean; specs: ProductSpec[]
-  offerId: number | null; offerTitle: string | null; offerIsCurrent: boolean
 }
 interface AdminUser {
   id: number; name: string; email: string; role: 'admin'; createdAt: string; active: boolean
@@ -3499,12 +3489,8 @@ interface AdminUser {
 interface AdminClient {
   id: number; name: string; email: string; phone: string; orders: number; totalSpent: number; lastOrder: string | null; active: boolean
 }
-interface AdminOffer {
-  id: number; title: string; discount: number; code: string; validFrom: string; validUntil: string | null; productIds: number[]; active: boolean
-}
 const INIT_ADMIN_PRODUCTS: AdminProduct[] = ALL_PRODUCTS.map((p) => ({
   id: p.id, name: p.name, category: p.category, price: p.price, stock: p.stock, img: p.img, active: true, specs: p.specs,
-  offerId: null, offerTitle: null, offerIsCurrent: false,
 }))
 
 const INIT_CLIENTS: AdminClient[] = [
@@ -3720,9 +3706,6 @@ function AdminPanel({
           img: item.img || localById.get(item.id)?.img || '',
           active: item.active,
           specs: Array.isArray(item.specs) ? item.specs : [],
-          offerId: item.offerId === null ? null : Number(item.offerId),
-          offerTitle: item.offerTitle ?? null,
-          offerIsCurrent: Boolean(item.offerIsCurrent),
         })))
       })
       .catch((error: unknown) => window.alert(error instanceof Error ? error.message : 'No fue posible cargar los productos de administración.'))
@@ -3783,30 +3766,6 @@ function AdminPanel({
       setClientOrdersLoading(false)
     }
   }
-
-  // Offers state
-  const [offers, setOffers] = useState<AdminOffer[]>([])
-  const [offerToday, setOfferToday] = useState(() => new Date().toLocaleDateString('sv-SE'))
-  useEffect(() => {
-    const now = new Date()
-    const nextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-    const timeout = window.setTimeout(
-      () => setOfferToday(new Date().toLocaleDateString('sv-SE')),
-      nextDay.getTime() - now.getTime(),
-    )
-    return () => window.clearTimeout(timeout)
-  }, [offerToday])
-  const [showAddOffer, setShowAddOffer] = useState(false)
-  const [editingOffer, setEditingOffer] = useState<AdminOffer | null>(null)
-  const [newOffer, setNewOffer] = useState({ title: '', discount: '', code: '', validFrom: '', validUntil: '', productIds: [] as number[] })
-  useEffect(() => {
-    void apiRequest<{ items: AdminOffer[] }>('/admin/offers')
-      .then(({ items }) => setOffers(items.map((offer) => ({
-        ...offer,
-        productIds: Array.isArray(offer.productIds) ? offer.productIds.map(Number) : [],
-      }))))
-      .catch((error: unknown) => window.alert(error instanceof Error ? error.message : 'No fue posible cargar las ofertas.'))
-  }, [])
 
   const [adminSectionKey, setAdminSectionKey] = useState(0)
   const [orders, setOrders] = useState<OrderRow[]>([])
@@ -3874,7 +3833,6 @@ function AdminPanel({
     { id: 'pedidos', label: 'Pedidos', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg> },
     { id: 'productos', label: 'Productos', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M20 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2Z"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg> },
     { id: 'inventario', label: 'Inventario', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg> },
-    { id: 'ofertas', label: 'Ofertas', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/><path d="m15 19-3-3 3-3"/></svg> },
     { id: 'usuarios', label: 'Usuarios', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><circle cx="12" cy="8" r="4"/><path d="M6 20v-2a6 6 0 0 1 12 0v2"/></svg> },
     { id: 'clientes', label: 'Clientes', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg> },
     { id: 'reportes', label: 'Reportes', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg> },
@@ -3970,9 +3928,6 @@ function AdminPanel({
           img: payload.imageUrl,
           active: true,
           specs: payload.specs,
-          offerId: null,
-          offerTitle: null,
-          offerIsCurrent: false,
         }])
       }
       setShowAddProduct(false)
@@ -4142,93 +4097,6 @@ function AdminPanel({
     }
   }
 
-  const saveOffer = async () => {
-    const discount = Number(newOffer.discount)
-    if (!Number.isInteger(discount) || discount < 1 || discount > 100) {
-      window.alert('El descuento debe ser un número entero entre 1 y 100.')
-      return
-    }
-    try {
-      const offer = await apiRequest<AdminOffer>(editingOffer ? `/admin/offers/${editingOffer.id}` : '/admin/offers', {
-        method: editingOffer ? 'PATCH' : 'POST',
-        body: { ...newOffer, discount },
-      })
-      const savedOffer = { ...offer, productIds: offer.productIds.map(Number) }
-      const today = new Date().toLocaleDateString('sv-SE')
-      const offerIsCurrent = Boolean(savedOffer.active) && savedOffer.validFrom <= today
-        && (!savedOffer.validUntil || savedOffer.validUntil >= today)
-      setOffers((previous) => editingOffer
-        ? previous.map((item) => item.id === editingOffer.id ? savedOffer : item)
-        : [savedOffer, ...previous])
-      setAdminProducts((previous) => previous.map((product) => {
-        if (product.offerId === savedOffer.id && !savedOffer.productIds.includes(product.id)) {
-          return { ...product, offerId: null, offerTitle: null, offerIsCurrent: false }
-        }
-        if (savedOffer.productIds.includes(product.id)) {
-          return {
-            ...product,
-            offerId: savedOffer.id,
-            offerTitle: savedOffer.title,
-            offerIsCurrent,
-          }
-        }
-        return product
-      }))
-      setShowAddOffer(false)
-      setEditingOffer(null)
-      setNewOffer({ title: '', discount: '', code: '', validFrom: '', validUntil: '', productIds: [] })
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'No fue posible guardar la oferta.')
-    }
-  }
-
-  const setOfferActive = async (offer: AdminOffer, active: boolean) => {
-    try {
-      await apiRequest(`/admin/offers/${offer.id}/active`, { method: 'PATCH', body: { active } })
-      const today = new Date().toLocaleDateString('sv-SE')
-      const offerIsCurrent = active && offer.validFrom <= today
-        && (!offer.validUntil || offer.validUntil >= today)
-      setOffers((previous) => previous.map((item) => item.id === offer.id
-        ? { ...item, active, productIds: active ? item.productIds : [] }
-        : item))
-      setAdminProducts((previous) => previous.map((product) => product.offerId === offer.id
-        ? active
-          ? { ...product, offerIsCurrent }
-          : { ...product, offerId: null, offerTitle: null, offerIsCurrent: false }
-        : product))
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'No fue posible actualizar la oferta.')
-    }
-  }
-
-  const archiveOffer = async (offer: AdminOffer) => {
-    if (!window.confirm(`¿Archivar la oferta "${offer.title}"? Se conservará su registro, pero dejará de aplicar.`)) return
-    try {
-      await apiRequest(`/admin/offers/${offer.id}`, { method: 'DELETE' })
-      setOffers((previous) => previous.map((item) => item.id === offer.id
-        ? { ...item, active: false, productIds: [] }
-        : item))
-      setAdminProducts((previous) => previous.map((product) => product.offerId === offer.id
-        ? { ...product, offerId: null, offerTitle: null, offerIsCurrent: false }
-        : product))
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'No fue posible archivar la oferta.')
-    }
-  }
-
-  const editOffer = (offer: AdminOffer) => {
-    setEditingOffer(offer)
-    setNewOffer({
-      title: offer.title,
-      discount: String(offer.discount),
-      code: offer.code,
-      validFrom: offer.validFrom,
-      validUntil: offer.validUntil ?? '',
-      productIds: offer.productIds,
-    })
-    setShowAddOffer(true)
-  }
-
   const orderReportHeaders = ['Fecha', 'Pedido', 'Cliente', 'Correo', 'Productos', 'Ciudad', 'Método de pago', 'Total (COP)']
   const allSalesOrders = orders.filter((order) => (orderStatuses[order.id] ?? order.status) !== 'cancelado')
   const salesOrders = allSalesOrders.filter((order) =>
@@ -4347,10 +4215,10 @@ function AdminPanel({
     }],
   })
 
-  const productsExportHeaders = ['ID', 'Producto', 'Categoría', 'Precio (COP)', 'Stock', 'Estado', 'Oferta']
+  const productsExportHeaders = ['ID', 'Producto', 'Categoría', 'Precio (COP)', 'Stock', 'Estado']
   const productsExportRows = (list: AdminProduct[]) => list.map((product) => [
     product.id, product.name, product.category, product.price, product.stock,
-    product.active ? 'Activo' : 'Inactivo', product.offerTitle ?? '—',
+    product.active ? 'Activo' : 'Inactivo',
   ])
   const exportProductsXlsx = () => downloadXlsx([productsExportHeaders, ...productsExportRows(filteredProducts)], `productos-${fileDate()}`)
   const exportProductsPdf = () => downloadReportPdf({
@@ -4376,16 +4244,6 @@ function AdminPanel({
       ],
       headers: inventoryExportHeaders, rows: inventoryExportRows,
     }],
-  })
-
-  const offersExportHeaders = ['Oferta', 'Código', 'Descuento (%)', 'Desde', 'Hasta', 'Productos', 'Estado']
-  const offersExportRows = offers.map((offer) => [
-    offer.title, offer.code, offer.discount, offer.validFrom, offer.validUntil ?? 'Sin fecha fin', offer.productIds.length, offer.active ? 'Activa' : 'Inactiva',
-  ])
-  const exportOffersXlsx = () => downloadXlsx([offersExportHeaders, ...offersExportRows], `ofertas-${fileDate()}`)
-  const exportOffersPdf = () => downloadReportPdf({
-    title: 'Informe de ofertas', filename: `ofertas-${fileDate()}`,
-    sections: [{ summary: [['Ofertas', offers.length], ['Activas', offers.filter((offer) => offer.active).length]], headers: offersExportHeaders, rows: offersExportRows }],
   })
 
   const usersExportHeaders = ['ID', 'Nombre', 'Correo', 'Rol', 'Creado', 'Estado']
@@ -5092,127 +4950,6 @@ function AdminPanel({
             </div>
           )}
 
-          {/* ── OFERTAS ── */}
-          {section === 'ofertas' && (
-            <div>
-              <div className="flex justify-between items-center mb-5">
-                <p className="text-sm text-gray-500">{offers.length} ofertas creadas</p>
-                <div className="flex flex-wrap items-center gap-2">
-                <ExportButtons label="ofertas" onExcel={exportOffersXlsx} onPdf={exportOffersPdf} />
-                <button onClick={() => {
-                  setEditingOffer(null)
-                  setNewOffer({ title: '', discount: '', code: '', validFrom: new Date().toLocaleDateString('sv-SE'), validUntil: '', productIds: [] })
-                  setShowAddOffer(true)
-                }} className={btnPrimary}>+ Nueva oferta</button>
-                </div>
-              </div>
-              {showAddOffer && (
-                <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 mb-6">
-                  <h3 className="font-black text-sm text-[#1A1A1A] mb-4 uppercase tracking-wide">{editingOffer ? 'Editar oferta' : 'Crear oferta'}</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Nombre de la oferta</label>
-                      <input className={inputCls} value={newOffer.title} onChange={e=>setNewOffer(o=>({...o,title:e.target.value}))} placeholder="Ej: Temporada de MTB" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Descuento (%)</label>
-                      <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]{1,3}" min="1" max="100" required value={newOffer.discount} onKeyDown={handleDigitsOnlyKeyDown} onChange={e=>setNewOffer(o=>({...o,discount:digitsOnly(e.target.value).slice(0, 3)}))} placeholder="15" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Código</label>
-                      <input className={inputCls} maxLength={40} value={newOffer.code} onChange={e=>setNewOffer(o=>({...o,code:e.target.value.toUpperCase()}))} placeholder="MTB15" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Válido desde</label>
-                      <input className={inputCls} type="date" value={newOffer.validFrom} onChange={e=>setNewOffer(o=>({...o,validFrom:e.target.value}))} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Válido hasta</label>
-                      <input className={inputCls} type="date" value={newOffer.validUntil} onChange={e=>setNewOffer(o=>({...o,validUntil:e.target.value}))} />
-                    </div>
-                  </div>
-                  <fieldset className="mt-4">
-                    <legend className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Productos incluidos</legend>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto rounded-xl border border-gray-200 p-3">
-                      {adminProducts.filter((product) => product.active).map((product) => (
-                        <label key={product.id} className="flex items-center gap-2 text-xs text-gray-700">
-                          <input
-                            type="checkbox"
-                            checked={newOffer.productIds.includes(product.id)}
-                            disabled={product.offerIsCurrent && product.offerId !== editingOffer?.id}
-                            aria-label={product.offerIsCurrent && product.offerId !== editingOffer?.id
-                              ? `${product.name}: ya tiene una oferta activa`
-                              : product.name}
-                            onChange={(event) => setNewOffer((offer) => ({
-                              ...offer,
-                              productIds: event.target.checked
-                                ? [...offer.productIds, product.id]
-                                : offer.productIds.filter((id) => id !== product.id),
-                            }))}
-                          />
-                          <span className={product.offerIsCurrent && product.offerId !== editingOffer?.id ? 'text-gray-400' : ''}>
-                            {product.name}
-                            {product.offerIsCurrent && product.offerId !== editingOffer?.id
-                              && <span className="block text-[10px] text-amber-700">Oferta activa: {product.offerTitle}</span>}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
-                  <div className="flex gap-3 mt-4">
-                    <button onClick={() => void saveOffer()} disabled={!newOffer.title.trim() || !newOffer.discount || Number(newOffer.discount) < 1 || Number(newOffer.discount) > 100 || !newOffer.code.trim() || !newOffer.validFrom || newOffer.productIds.length === 0} className={btnPrimary + ' disabled:opacity-50'}>{editingOffer ? 'Guardar cambios' : 'Crear oferta'}</button>
-                    <button onClick={() => { setShowAddOffer(false); setEditingOffer(null) }} className={btnOutline}>Cancelar</button>
-                  </div>
-                </div>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {getAdminPage('offers', offers).items.map((o) => {
-                  const expired = isOfferExpired(o.validUntil, offerToday)
-                  const active = o.active && !expired
-                  return (
-                    <div key={o.id} className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
-                      <div className="flex items-start justify-between mb-3">
-                        <div>
-                          <p className="font-black text-[#1A1A1A] text-sm">{o.title}</p>
-                          <p className="text-xs text-gray-400 mt-0.5">{o.validFrom} → {o.validUntil || 'Sin vencimiento'}</p>
-                          <p className="text-xs text-gray-400 mt-0.5">{o.productIds.length} productos asociados</p>
-                        </div>
-                        <span className="text-2xl font-black text-[#0D5C3A]" style={{fontFamily:'Montserrat,sans-serif'}}>-{o.discount}%</span>
-                      </div>
-                      <div className="bg-[#F4F4F5] rounded-xl px-3 py-2 flex items-center justify-between mb-3">
-                        <span className="font-mono text-sm font-bold tracking-widest text-[#1A1A1A]">{o.code}</span>
-                        <span className="text-xs text-gray-400">código</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <button
-                          disabled={expired}
-                          title={expired ? 'Oferta vencida. Edita la fecha para volver a activarla.' : undefined}
-                          onClick={() => void setOfferActive(o, !active)}
-                          className={`flex items-center gap-2 text-xs font-bold ${active ? 'text-[#0D5C3A]' : 'text-gray-400'} disabled:cursor-not-allowed`}
-                        >
-                          <div className={`w-8 h-4 rounded-full relative transition-colors ${active ? 'bg-[#0D5C3A]' : 'bg-gray-200'}`}>
-                            <span className={`absolute top-0.5 w-3 h-3 bg-white rounded-full shadow transition-all ${active ? 'left-4' : 'left-0.5'}`} />
-                          </div>
-                          {active ? 'Activa' : 'Inactiva'}
-                        </button>
-                        <div className="flex items-center gap-3">
-                          <button onClick={() => editOffer(o)} className="text-xs font-bold text-[#0D5C3A] hover:underline">Editar</button>
-                          <button onClick={() => void archiveOffer(o)} className="text-xs font-bold text-red-600 hover:underline">Archivar</button>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-              <AdminPagination
-                page={getAdminPage('offers', offers).page}
-                total={offers.length}
-                onChange={(page) => setAdminPage('offers', page)}
-              />
-            </div>
-          )}
-
-          {/* ── USUARIOS ── */}
           {section === 'usuarios' && (
             <div>
               <div className="flex justify-between items-center mb-5">
@@ -5836,13 +5573,6 @@ function clearGuestWishlist(): void {
   } catch (error) {
     console.warn('No fue posible limpiar la lista de deseos local sincronizada.', error)
   }
-}
-
-function normalizePriceFilter(value: string): string {
-  if (!value) return ''
-  const amount = Number(value)
-  if (!Number.isFinite(amount) || amount <= 0) return '0'
-  return String(Math.round(amount / 10_000) * 10_000)
 }
 
 const CATALOG_PRICE_PRESETS = [
@@ -7212,35 +6942,6 @@ export default function App() {
           {/* Price range filter */}
           <div className="catalog-price-filters flex flex-wrap items-center gap-3 mb-6 bg-[#F4F4F5] rounded-2xl px-4 py-3">
             <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Rango de precio:</span>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-gray-500">De</span>
-              <span className="price-range-input__currency" aria-hidden="true">$</span>
-              <input
-                type="number"
-                min="0"
-                step="10000"
-                placeholder="380.000"
-                aria-label="Precio mínimo en pesos colombianos"
-                value={priceMin}
-                onChange={e => setPriceMin(e.target.value)}
-                onBlur={e => setPriceMin(normalizePriceFilter(e.target.value))}
-                className="price-range-input rounded-xl px-3 py-1.5 text-sm w-28 transition-colors duration-200"
-              />
-              <span className="text-xs text-gray-500">a</span>
-              <span className="price-range-input__currency" aria-hidden="true">$</span>
-              <input
-                type="number"
-                min="0"
-                step="10000"
-                placeholder="36.000.000"
-                aria-label="Precio máximo en pesos colombianos"
-                value={priceMax}
-                onChange={e => setPriceMax(e.target.value)}
-                onBlur={e => setPriceMax(normalizePriceFilter(e.target.value))}
-                className="price-range-input rounded-xl px-3 py-1.5 text-sm w-28 transition-colors duration-200"
-              />
-              <span className="text-xs text-gray-400">COP</span>
-            </div>
             <div className="catalog-presets flex flex-wrap gap-1.5">
               {CATALOG_PRICE_PRESETS.map((preset) => {
                 const active = activePricePreset === preset.label
@@ -7323,11 +7024,8 @@ export default function App() {
                         Agotado
                       </span>
                     )}
-                    {p.stock > 0 && (p.badge || p.offerDiscount) && (
+                    {p.stock > 0 && p.badge && (
                       <span className="absolute top-3 left-3 z-10 flex flex-col items-start gap-1.5">
-                        {p.offerDiscount ? (
-                          <span className="catalog-card__discount">-{p.offerDiscount}%</span>
-                        ) : null}
                         {p.badge && (
                           <span className="bg-[#0D5C3A] text-white text-[10px] font-bold px-2.5 py-1 rounded-full tracking-wider uppercase">
                             {p.badge}
@@ -7373,9 +7071,7 @@ export default function App() {
                     )}
                     <div className="catalog-card__purchase mt-auto flex items-center justify-between gap-2">
                       <span className="flex flex-col">
-                        {p.offerDiscount && p.originalPrice && <span className="text-xs text-gray-400 line-through">${p.originalPrice.toLocaleString('es-CO')}</span>}
                         <span className="text-base font-black text-[#F8FAFC]">{p.priceLabel}</span>
-                        {p.offerDiscount && <span className="text-[10px] font-bold text-emerald-300">Oferta -{p.offerDiscount}%</span>}
                       </span>
                       <button
                         onClick={() => p.stock > 0 && addToCart(p)}

@@ -1832,16 +1832,6 @@ table.admin-appointments-table thead th {
 .product-card__inner:focus-within .catalog-card__overlay { opacity: 1; }
 .product-card__inner:hover .catalog-card__quick { transform: none; }
 
-.catalog-card__discount {
-  padding: 0.25rem 0.55rem;
-  border-radius: 0.5rem;
-  background: #00e676;
-  color: #0a0a0a;
-  font-size: 0.75rem;
-  font-weight: 900;
-  box-shadow: 0 6px 14px -6px rgba(0, 230, 118, 0.8);
-  animation: invoiceStamp 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
-}
 .catalog-card__low-stock {
   position: absolute;
   z-index: 10;
