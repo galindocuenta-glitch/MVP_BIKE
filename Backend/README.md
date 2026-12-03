@@ -5,29 +5,30 @@ API REST para el catálogo, las cuentas, los pedidos y los servicios de BS Bike 
 ## Requisitos
 
 - Node.js 20 o superior
-- MySQL 8.0 o superior
+- MySQL 8.0.13 o superior
 
 ## Configuración local
 
-1. Crear la base, las tablas y los datos iniciales desde la carpeta raíz del proyecto, en este orden:
-
-   ```sh
-   mysql -u root -p < SQL/01_schema.sql
-   mysql -u root -p < SQL/02_seed.sql
-   ```
-
-   `SQL/01_schema.sql` crea la base `bs_bike_store` y puede volver a ejecutarse para completar tablas ausentes y migrar `users.auth_version` a `users.token_version` sin borrar cuentas. `SQL/02_seed.sql` carga el catálogo inicial y conserva el stock existente; ejecútalo también si necesitas reponer productos semilla.
-
-   En producción, el usuario de ejecución necesita permiso `DELETE` en `orders` y `order_items` para vaciar carritos (ver el paso 3).
-2. En `Backend/`, instalar dependencias y crear la configuración local:
+1. Instala MySQL Server 8.0.13 o superior e inicia su servicio local (en Windows, normalmente `Start-Service MySQL80` desde PowerShell como administrador; el nombre depende de la instalación). Desde `Backend/`, instala dependencias y crea la configuración:
 
    ```sh
    pnpm install --frozen-lockfile
    cp .env.example .env
    ```
 
-3. Completar las credenciales MySQL, `JWT_SECRET` (mínimo 32 caracteres), `FRONTEND_ORIGIN` y `PUBLIC_APP_URL` (en local, `http://localhost:8444`). Configura también `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD` y `SMTP_FROM` para la entrega de enlaces de restablecimiento; en producción todos son obligatorios y `PUBLIC_APP_URL` debe usar HTTPS. En desarrollo, la API también permite orígenes HTTP de la red privada (`10.x.x.x`, `172.16–31.x.x` y `192.168.x.x`) para acceder desde otros dispositivos; en producción solo se permiten los orígenes HTTPS enumerados en `FRONTEND_ORIGIN`, separados por comas.
-   En producción, no usar `root`: crea un usuario exclusivo para la aplicación con permisos mínimos y habilita TLS para MySQL (`DB_SSL=true`). Por ejemplo, desde una sesión administrativa de MySQL, reemplaza la contraseña por una secreta y adapta el host a donde corre la API:
+2. Edita `.env` con el usuario y la contraseña de MySQL de esta laptop. El ejemplo usa `root`/`root`; reemplaza `DB_PASSWORD` si tu instancia tiene otra clave. Mantén `DB_NAME=bs_bike_store`. Cambia `JWT_SECRET` por un valor aleatorio de al menos 32 caracteres; puedes generarlo con `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+
+3. Inicializa la base, el esquema y el catálogo:
+
+   ```sh
+   pnpm run db:init
+   ```
+
+   El comando lee `../SQL/01_schema.sql` y `../SQL/02_seed.sql`, crea la base `bs_bike_store` si falta y carga el catálogo. Se puede volver a ejecutar: crea tablas faltantes, elimina las tablas antiguas del chat y de recuperación de contraseña, garantiza `users.token_version`, migra `users.auth_version` sin borrar cuentas y conserva el stock de productos existentes. También se puede ejecutar desde la raíz con `pnpm --dir Backend run db:init`.
+
+4. En desarrollo, la API permite orígenes HTTP de la red privada (`10.x.x.x`, `172.16–31.x.x` y `192.168.x.x`) para acceder desde otros dispositivos. El administrador inicial es opcional: establece `ADMIN_EMAIL` y `ADMIN_PASSWORD` (12–72 caracteres) para que se cree al iniciar la API si no existe.
+
+   En producción, el usuario de ejecución necesita permiso `DELETE` en `orders` y `order_items` para vaciar carritos. No uses `root`: crea un usuario exclusivo para la aplicación con permisos mínimos y habilita TLS para MySQL (`DB_SSL=true`). Usa una cuenta DBA separada para ejecutar `db:init`; no concedas `CREATE`, `ALTER`, `DROP` ni `GRANT` al usuario de ejecución. Configura `JWT_SECRET` de al menos 32 caracteres. Por ejemplo, desde una sesión administrativa de MySQL, reemplaza la contraseña por una secreta y adapta el host a donde corre la API:
 
    ```sql
    CREATE USER 'bs_app'@'localhost' IDENTIFIED BY 'REEMPLAZAR_POR_UNA_CLAVE_LARGA_Y_UNICA';
@@ -39,20 +40,7 @@ API REST para el catálogo, las cuentas, los pedidos y los servicios de BS Bike 
    Usa ese usuario y clave en `DB_USER` y `DB_PASSWORD`. Mantén las migraciones y tareas administrativas de esquema en una cuenta DBA separada; no concedas `CREATE`, `ALTER`, `DROP` ni `GRANT` al usuario de ejecución. En producción, la API rechaza `root`, contraseña vacía o conexiones sin `DB_SSL=true` y valida los certificados TLS de MySQL.
    Seguridad web en producción: publica el frontend y la API solo detrás de HTTPS. La API entrega JWT exclusivamente en cookie `HttpOnly`, `SameSite=Lax` y `Secure` en producción; las operaciones que modifican datos requieren un `Origin` de confianza y CORS admite credenciales solo desde `FRONTEND_ORIGIN`. El frontend aplica Content Security Policy y cabeceras anti-clickjacking, MIME sniffing y control de permisos en Vite dev/preview; si se sirve el build desde otro hosting, configura esas mismas cabeceras en el servidor o CDN. Conserva `helmet` en la API y limita `FRONTEND_ORIGIN` a los dominios HTTPS de confianza. Mantén MySQL en una red privada, no expongas el puerto 3306 a Internet y conserva copias cifradas con pruebas periódicas de restauración.
    La autenticación utiliza JWT propio en cookie; no utiliza Firebase Auth ni requiere configurar Firebase Authorized Domains.
-4. Importar el catálogo inicial. Conserva el stock actual si un producto ya existe:
-
-   ```sh
-   pnpm run catalog:seed
-   ```
-
-   Para validar los productos sin conectarse a MySQL, ejecutar `pnpm run catalog:seed -- --dry-run`.
-5. Crear la cuenta administrativa. Define `ADMIN_EMAIL` y `ADMIN_PASSWORD` en el entorno; la contraseña debe tener al menos 12 caracteres:
-
-   ```sh
-   pnpm run admin:create
-   ```
-
-6. Iniciar la API:
+5. Inicia la API:
 
    ```sh
    pnpm run dev
@@ -70,8 +58,6 @@ Al confirmar el checkout, el pedido pasa de `cart` a `paid` y se generan la fact
 - `GET /api/products?category=Ruta&minPrice=1000000&maxPrice=5000000&sort=price_asc&page=1&limit=24`
 - `GET /api/products/:id`
 - `POST /api/auth/register` (requiere `termsAccepted: true`), `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`
-- Recuperación de contraseña: `POST /api/auth/forgot-password` y `POST /api/auth/reset-password`. La solicitud siempre responde de forma genérica; el enlace se envía por SMTP, vence en 15 minutos y solo puede usarse una vez. La contraseña nueva requiere 12 caracteres, mayúsculas, minúsculas, un número y un símbolo; el cambio invalida sesiones existentes.
-- `POST /api/chat/message`, `GET /api/chat/history/:sessionId` y `POST /api/chat/escalation`; cada conversación usa un UUID persistido y el historial de una cuenta autenticada solo lo puede leer esa cuenta.
 - Carrito de cliente: `GET /api/cart/:userId`, `POST /api/cart` (sincroniza los ítems recibidos como conjunto) y `DELETE /api/cart/:userId/:productId`; se persiste en un único pedido `cart` por cliente, sin factura ni impacto en ventas.
 - `POST /api/orders`, `GET /api/orders/mine`
 - `POST /api/appointments` (agendamiento público, con límite de solicitudes); requiere teléfono numérico y una fecha futura.
@@ -87,4 +73,4 @@ Para las rutas protegidas, el navegador debe enviar la cookie de sesión con `cr
 
 Los productos devuelven `img`, `gallery` y `specs`. El seed conserva las imágenes locales actuales del frontend; las imágenes agregadas desde administración se almacenan como data URI de hasta 500 KB.
 
-La autenticación usa exclusivamente una cookie JWT HttpOnly; el navegador debe usar `credentials: include`. No envíes contraseñas, JWT ni claves en parámetros de consulta, repositorios, código del frontend o registros. El enlace temporal de recuperación lleva el token únicamente en el fragmento de URL, que no se envía al servidor web. Las contraseñas administrativas se configuran mediante variables de entorno, tienen un mínimo de 12 caracteres y se almacenan con bcrypt. En producción, sirve frontend y API únicamente detrás de HTTPS y conserva las restricciones de origen y cookies seguras descritas arriba.
+La autenticación usa exclusivamente una cookie JWT HttpOnly; el navegador debe usar `credentials: include`. No envíes contraseñas, JWT ni claves en parámetros de consulta, repositorios, código del frontend o registros. Las contraseñas administrativas se configuran mediante variables de entorno, tienen un mínimo de 12 caracteres y se almacenan con bcrypt. En producción, sirve frontend y API únicamente detrás de HTTPS y conserva las restricciones de origen y cookies seguras descritas arriba.

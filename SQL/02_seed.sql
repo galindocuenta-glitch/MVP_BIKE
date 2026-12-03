@@ -33,14 +33,13 @@ INSERT INTO products (id, name, category, price, stock, description, image_url, 
   (15, 'OPTIMUS SKADI 2 RIN 16', 'Infantil', 680000, 8, 'La Optimus Skadi 2 Rin 16 es una bicicleta infantil ligera y resistente. Sus componentes están pensados para que los niños más activos disfruten de una bicicleta segura y fácil de manejar.', NULL, JSON_ARRAY(), JSON_ARRAY(), 'Premium', TRUE),
   (24, 'GW SHADOW 12', 'Infantil', 380000, 16, 'La GW Shadow es una bicicleta infantil perfecta para los primeros pedales. Con diseño deportivo y colores llamativos, incluye ruedas de apoyo, timbre, reflectores y todo lo que un niño necesita para comenzar a pedalear de manera segura.', NULL, JSON_ARRAY(), JSON_ARRAY(), NULL, TRUE),
   (25, 'JEEP MANASLU 20', 'Infantil', 590000, 9, 'La JEEP Manaslu 20 es el siguiente paso en la línea JEEP infantil. Para niños más grandes que ya pedalean con confianza, con rin de 20 pulgadas, múltiples velocidades y frenos sólidos para mayor independencia.', NULL, JSON_ARRAY(), JSON_ARRAY(), NULL, TRUE)
-AS nuevo
 ON DUPLICATE KEY UPDATE
-  name = nuevo.name,
-  category = nuevo.category,
-  price = nuevo.price,
-  description = nuevo.description,
-  image_url = COALESCE(nuevo.image_url, products.image_url),
-  badge = nuevo.badge,
+  name = VALUES(name),
+  category = VALUES(category),
+  price = VALUES(price),
+  description = VALUES(description),
+  image_url = COALESCE(VALUES(image_url), products.image_url),
+  badge = VALUES(badge),
   active = TRUE;
 
 COMMIT;

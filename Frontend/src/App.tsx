@@ -47,6 +47,7 @@ import {
   isOrderPendingPayment,
 } from './order-queues'
 import { jsPDF } from 'jspdf'
+import { downloadReportPdf } from './report-pdf'
 
 let cartAudioContext: AudioContext | null = null
 gsap.registerPlugin(useGSAP, ScrollTrigger)
@@ -78,7 +79,6 @@ const CONFIG = {
     badge: { y: 20, duracion: 0.8, ease: 'power3.out' },
     titulo: { y: 60, rotateX: -35, stagger: 0.08, duracion: 1.1, ease: 'power4.out' },
     resto: { y: 30, stagger: 0.15, duracion: 0.9, ease: 'power3.out' },
-    chat: { y: 12, duracion: 0.42 },
   },
   transiciones: { hoverBoton: 0.25 },
   scroll: {
@@ -234,6 +234,167 @@ const rot = (arr: string[], n: number) => [...arr.slice(n), ...arr.slice(0, n)]
 // Only show the verified image assigned to each product. Generic photos from the
 // category must never appear as alternate views of a different bicycle.
 const gal = (img: string, _pool: string[], _offset: number) => [img]
+
+// ─── Motion helpers ───────────────────────────────────────────────────────────
+/** Cuenta desde 0 hasta `value` cuando el número entra en pantalla. */
+function AnimatedNumber({
+  value,
+  decimals = 0,
+  prefix = '',
+  suffix = '',
+  duration = 1400,
+  className,
+  style,
+}: {
+  value: number
+  decimals?: number
+  prefix?: string
+  suffix?: string
+  duration?: number
+  className?: string
+  style?: React.CSSProperties
+}) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const prefersReducedMotion = useReducedMotion()
+  const [display, setDisplay] = useState(prefersReducedMotion ? value : 0)
+  const fromRef = useRef(0)
+
+  useEffect(() => {
+    const node = ref.current
+    if (!node || prefersReducedMotion || typeof IntersectionObserver === 'undefined') {
+      setDisplay(value)
+      return
+    }
+    let frame = 0
+    const from = fromRef.current
+    const run = () => {
+      const start = performance.now()
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - start) / duration)
+        const eased = 1 - Math.pow(1 - t, 4)
+        setDisplay(from + (value - from) * eased)
+        if (t < 1) frame = requestAnimationFrame(tick)
+        else fromRef.current = value
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        observer.disconnect()
+        run()
+      }
+    }, { threshold: 0.3 })
+    observer.observe(node)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [value, duration, prefersReducedMotion])
+
+  const formatted = display.toLocaleString('es-CO', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+  return (
+    <span ref={ref} className={className} style={style} aria-label={`${prefix}${value.toLocaleString('es-CO', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${suffix}`}>
+      <span aria-hidden="true">{prefix}{formatted}{suffix}</span>
+    </span>
+  )
+}
+
+/** Revela con transición los elementos `[data-reveal]` dentro de `rootRef` al entrar en pantalla. */
+function useScrollReveal(rootRef: React.RefObject<HTMLElement | null>, enabled: boolean) {
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root || !enabled || typeof IntersectionObserver === 'undefined') return
+    root.classList.add('reveal-ready')
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return
+        const el = entry.target as HTMLElement
+        el.classList.add('is-revealed')
+        observer.unobserve(el)
+        // Tras la entrada, quita el retardo escalonado para que el hover responda al instante.
+        window.setTimeout(() => el.classList.add('reveal-done'), 1200)
+      })
+    }, { threshold: 0.12, rootMargin: '0px 0px -8% 0px' })
+    const observeAll = () => {
+      root.querySelectorAll<HTMLElement>('[data-reveal]:not(.is-revealed)').forEach((el) => observer.observe(el))
+    }
+    observeAll()
+    const mutations = new MutationObserver(observeAll)
+    mutations.observe(root, { childList: true, subtree: true })
+    return () => {
+      mutations.disconnect()
+      observer.disconnect()
+      root.classList.remove('reveal-ready')
+    }
+  }, [rootRef, enabled])
+}
+
+// ─── Splash de entrada ────────────────────────────────────────────────────────
+const SPLASH_EXIT_MS = 1900
+const SPLASH_TOTAL_MS = 2600
+/** Se muestra una vez por sesión de navegador y nunca con "reducir movimiento". */
+const SHOW_INTRO_SPLASH = (() => {
+  if (typeof window === 'undefined') return false
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false
+  try {
+    if (window.sessionStorage.getItem('bs-intro-seen')) return false
+    window.sessionStorage.setItem('bs-intro-seen', '1')
+  } catch { /* almacenamiento bloqueado: mostrar igual */ }
+  return true
+})()
+
+function IntroSplash() {
+  const [phase, setPhase] = useState<'in' | 'out' | 'done'>(SHOW_INTRO_SPLASH ? 'in' : 'done')
+
+  useEffect(() => {
+    if (phase === 'done') return
+    const previousOverflow = document.documentElement.style.overflow
+    document.documentElement.style.overflow = 'hidden'
+    const exitTimer = window.setTimeout(() => setPhase('out'), SPLASH_EXIT_MS)
+    const doneTimer = window.setTimeout(() => setPhase('done'), SPLASH_TOTAL_MS)
+    return () => {
+      window.clearTimeout(exitTimer)
+      window.clearTimeout(doneTimer)
+      document.documentElement.style.overflow = previousOverflow
+    }
+  }, [phase === 'done'])
+
+  if (phase === 'done') return null
+  const brand = 'BS BIKE STORE'
+  return (
+    <div className={`intro-splash ${phase === 'out' ? 'is-leaving' : ''}`} aria-hidden="true">
+      <div className="intro-splash__panel intro-splash__panel--back" />
+      <div className="intro-splash__panel intro-splash__panel--front">
+        <div className="intro-splash__content">
+          <div className="intro-splash__emblem">
+            <svg className="intro-splash__wheel" viewBox="0 0 120 120">
+              <circle className="intro-splash__tire" cx="60" cy="60" r="55" />
+              <circle className="intro-splash__rim" cx="60" cy="60" r="47" />
+              {Array.from({ length: 12 }, (_, i) => (
+                <line
+                  key={i}
+                  className="intro-splash__spoke"
+                  style={{ animationDelay: `${0.35 + i * 0.03}s` }}
+                  x1="60" y1="60"
+                  x2={60 + 47 * Math.cos((i * Math.PI) / 6)}
+                  y2={60 + 47 * Math.sin((i * Math.PI) / 6)}
+                />
+              ))}
+            </svg>
+            <span className="intro-splash__logo"><BSLogo size={64} dark /></span>
+          </div>
+          <p className="intro-splash__brand">
+            {brand.split('').map((char, i) => (
+              <span key={i} style={{ animationDelay: `${0.55 + i * 0.04}s` }}>{char === ' ' ? '\u00A0' : char}</span>
+            ))}
+          </p>
+          <p className="intro-splash__tagline">Diseñadas para ir más lejos</p>
+          <span className="intro-splash__progress"><span /></span>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 // ─── BSLogo ───────────────────────────────────────────────────────────────────
 function BSLogo({ size = 48, dark = false, withBackground = true }: { size?: number; dark?: boolean; withBackground?: boolean }) {
@@ -1759,302 +1920,6 @@ function ServiceModal({
   )
 }
 
-interface ChatWidgetMessage {
-  id: number | string
-  sender: 'user' | 'assistant'
-  message: string
-  createdAt: string
-}
-
-const OPEN_CHAT_EVENT = 'bike-store:open-chat'
-
-function FloatingChatWidget({ user }: { user: AuthUser | null }) {
-  const [sessionId, setSessionId] = useState('')
-  const [hasRequested, setHasRequested] = useState(false)
-  const [isOpen, setIsOpen] = useState(false)
-  const [isDismissed, setIsDismissed] = useState(false)
-  const [messages, setMessages] = useState<ChatWidgetMessage[]>([])
-  const [message, setMessage] = useState('')
-  const [loadingHistory, setLoadingHistory] = useState(false)
-  const [sending, setSending] = useState(false)
-  const [showEscalation, setShowEscalation] = useState(false)
-  const [escalating, setEscalating] = useState(false)
-  const [offerEscalation, setOfferEscalation] = useState(true)
-  const [error, setError] = useState('')
-  const [contact, setContact] = useState({ name: '', email: '', phone: '', request: '' })
-  const messagesEndRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const openChat = () => {
-      setHasRequested(true)
-      setIsDismissed(false)
-      setIsOpen(true)
-    }
-    window.addEventListener(OPEN_CHAT_EVENT, openChat)
-    return () => window.removeEventListener(OPEN_CHAT_EVENT, openChat)
-  }, [])
-
-  useEffect(() => {
-    let active = true
-    try {
-      if (user) {
-        setSessionId('')
-        setMessages([])
-        void apiRequest<{ sessionId: string }>('/chat/session', { method: 'POST' })
-          .then(({ sessionId: canonicalSessionId }) => {
-            if (!active) return
-            window.localStorage.setItem(`bs-bike-store-chat-session-user-${user.id}`, canonicalSessionId)
-            setSessionId(canonicalSessionId)
-          })
-          .catch((sessionError: unknown) => {
-            if (active) setError(sessionError instanceof Error ? sessionError.message : 'No se pudo preparar tu conversación.')
-          })
-      } else {
-        const storageKey = 'bs-bike-store-chat-session-guest'
-        const savedSessionId = window.localStorage.getItem(storageKey)
-        const nextSessionId = savedSessionId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(savedSessionId)
-          ? savedSessionId
-          : window.crypto.randomUUID()
-        window.localStorage.setItem(storageKey, nextSessionId)
-        setSessionId(nextSessionId)
-      }
-    } catch (storageError) {
-      console.error('No fue posible preparar la sesión persistente del chat.', storageError)
-      setError('No se pudo inicializar el chat en este navegador.')
-    }
-    return () => { active = false }
-  }, [user?.id])
-
-  useEffect(() => {
-    if (!isOpen || !sessionId) return
-    let active = true
-    setLoadingHistory(true)
-    setError('')
-    void apiRequest<{ sessionId?: string; items: ChatWidgetMessage[] }>(`/chat/history/${encodeURIComponent(sessionId)}`)
-      .then(({ sessionId: resolvedSessionId, items }) => {
-        if (!active) return
-        if (resolvedSessionId && resolvedSessionId !== sessionId) setSessionId(resolvedSessionId)
-        setMessages(items)
-      })
-      .catch((historyError: unknown) => {
-        if (active) setError(historyError instanceof TypeError
-          ? 'No fue posible conectar con el servidor para cargar la conversación.'
-          : historyError instanceof Error ? historyError.message : 'No fue posible cargar el historial del chat.')
-      })
-      .finally(() => {
-        if (active) setLoadingHistory(false)
-      })
-    return () => { active = false }
-  }, [isOpen, sessionId, user?.id])
-
-  useEffect(() => {
-    if (!user) return
-    setContact((previous) => ({
-      ...previous,
-      name: previous.name || user.name,
-      email: previous.email || user.email,
-    }))
-  }, [user])
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages, sending, showEscalation, isOpen])
-
-  const sendMessage = async (draft = message) => {
-    const text = draft.trim()
-    if (!text || !sessionId || sending || loadingHistory) return
-    setSending(true)
-    setError('')
-    try {
-      const result = await apiRequest<{
-        userMessage: ChatWidgetMessage
-        assistantMessage: ChatWidgetMessage
-        offerEscalation: boolean
-      }>('/chat', { method: 'POST', body: { sessionId, message: text } })
-      setMessages((previous) => [...previous, result.userMessage, result.assistantMessage])
-      setOfferEscalation(result.offerEscalation)
-      setMessage((previous) => previous === draft ? '' : previous)
-    } catch (sendError) {
-      setError(sendError instanceof ApiRequestError
-        ? sendError.message
-        : 'No fue posible conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.')
-    } finally {
-      setSending(false)
-    }
-  }
-
-  const sendEscalation = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!sessionId || escalating) return
-    setEscalating(true)
-    setError('')
-    try {
-      const result = await apiRequest<{ message: string; createdAt: string }>('/chat/escalation', {
-        method: 'POST',
-        body: { sessionId, ...contact },
-      })
-      setMessages((previous) => [
-        ...previous,
-        { id: `escalation-user-${Date.now()}`, sender: 'user', message: `Solicitud de asesor: ${contact.request.trim()}`, createdAt: result.createdAt },
-        { id: `escalation-assistant-${Date.now()}`, sender: 'assistant', message: result.message, createdAt: result.createdAt },
-      ])
-      setShowEscalation(false)
-      setOfferEscalation(false)
-    } catch (escalationError) {
-      setError(escalationError instanceof Error ? escalationError.message : 'No fue posible enviar la solicitud al asesor.')
-    } finally {
-      setEscalating(false)
-    }
-  }
-
-  const inputClass = 'w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-800 outline-none transition-colors focus:border-[#0D5C3A] focus:ring-2 focus:ring-[#0D5C3A]/15'
-
-  if (!hasRequested || isDismissed) return null
-
-  return (
-    <div className="bike-chat-widget fixed bottom-4 right-4 z-[130] flex flex-col items-end gap-3">
-      {isOpen && (
-        <section
-          aria-label="Chat de asesoría Bike Store"
-          className="bike-chat-window flex w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl"
-          style={{ height: 'min(650px, calc(100dvh - 7rem))' }}
-        >
-          <header className="flex items-center justify-between bg-[#0D5C3A] px-4 py-3 text-white">
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15" aria-hidden="true">
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                  <path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z" />
-                </svg>
-              </span>
-              <div>
-                <h2 className="text-sm font-bold">Asesor Bike Store</h2>
-                <p className="flex items-center gap-1.5 text-xs text-green-100"><span className="h-2 w-2 rounded-full bg-green-300" />En línea · respuesta automática</p>
-              </div>
-            </div>
-            <button type="button" onClick={() => setIsOpen(false)} aria-label="Cerrar chat" className="rounded-full p-2 text-white/90 transition-colors hover:bg-white/15">
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}><path d="m18 6-12 12M6 6l12 12" /></svg>
-            </button>
-          </header>
-
-          <div className="flex min-h-0 flex-1 flex-col bg-[#F8FAF9]">
-            <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
-              <div className="max-w-[90%] rounded-2xl rounded-tl-sm bg-white px-3.5 py-3 text-sm text-gray-700 shadow-sm">
-                ¡Hola! Puedo orientarte sobre bicicletas y precios, pedidos, repuestos, pagos y citas de taller.
-              </div>
-              {messages.length === 0 && (
-                <div className="flex flex-wrap gap-2" aria-label="Respuestas rápidas">
-                  {['Ver bicicletas', 'Estado de mi pedido', 'Agendar taller'].map((suggestion) => (
-                    <button
-                      key={suggestion}
-                      type="button"
-                      onClick={() => void sendMessage(suggestion)}
-                      disabled={!sessionId || sending || loadingHistory}
-                      className="rounded-full border border-[#0D5C3A]/20 bg-white px-3 py-1.5 text-xs font-semibold text-[#0D5C3A] transition-colors hover:bg-[#0D5C3A]/5 disabled:opacity-50"
-                    >
-                      {suggestion}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {loadingHistory && <p className="text-center text-xs text-gray-500">Cargando conversación…</p>}
-              {messages.map((chatMessage) => (
-                <div key={chatMessage.id} className={`flex ${chatMessage.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
-                  <p className={`max-w-[90%] whitespace-pre-wrap rounded-2xl px-3.5 py-3 text-sm leading-relaxed ${
-                    chatMessage.sender === 'user'
-                      ? 'rounded-tr-sm bg-[#0D5C3A] text-white'
-                      : 'rounded-tl-sm bg-white text-gray-700 shadow-sm'
-                  }`}>
-                    {chatMessage.message}
-                  </p>
-                </div>
-              ))}
-              {sending && <p className="text-xs text-gray-500">El asistente está escribiendo…</p>}
-              <div ref={messagesEndRef} />
-            </div>
-
-            {offerEscalation && !showEscalation && (
-              <button
-                type="button"
-                onClick={() => setShowEscalation(true)}
-                className="mx-4 mb-2 self-start rounded-full border border-[#0D5C3A] px-3 py-1.5 text-xs font-bold text-[#0D5C3A] transition-colors hover:bg-[#0D5C3A]/5"
-              >
-                Solicitar asesor humano
-              </button>
-            )}
-
-            {showEscalation ? (
-              <form onSubmit={sendEscalation} className="space-y-2 border-t border-gray-100 bg-white p-3">
-                <div className="grid grid-cols-2 gap-2">
-                  <input className={inputClass} aria-label="Nombre para el asesor" required minLength={2} maxLength={120} placeholder="Nombre" value={contact.name} onChange={(event) => setContact((previous) => ({ ...previous, name: event.target.value }))} />
-                  <input className={inputClass} aria-label="Correo para el asesor" required type="email" maxLength={190} placeholder="Correo" value={contact.email} onChange={(event) => setContact((previous) => ({ ...previous, email: event.target.value }))} />
-                </div>
-                <input className={inputClass} aria-label="Teléfono para el asesor" required type="tel" inputMode="numeric" pattern="[0-9]{7,15}" maxLength={15} placeholder="Teléfono (solo números)" value={contact.phone} onKeyDown={handleDigitsOnlyKeyDown} onChange={(event) => setContact((previous) => ({ ...previous, phone: digitsOnly(event.target.value) }))} />
-                <textarea className={inputClass} aria-label="Motivo de contacto con asesor" required minLength={2} maxLength={1000} rows={2} placeholder="¿En qué puede ayudarte el asesor?" value={contact.request} onChange={(event) => setContact((previous) => ({ ...previous, request: event.target.value }))} />
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => setShowEscalation(false)} className="flex-1 rounded-xl border border-gray-200 px-3 py-2 text-sm font-semibold text-gray-600">Cancelar</button>
-                  <button type="submit" disabled={escalating} className="flex-1 rounded-xl bg-[#0D5C3A] px-3 py-2 text-sm font-bold text-white transition-colors hover:bg-[#1A8A5A] disabled:opacity-60">
-                    {escalating ? 'Enviando…' : 'Enviar solicitud'}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <form onSubmit={(event) => { event.preventDefault(); void sendMessage() }} className="flex items-center gap-2 border-t border-gray-100 bg-white p-3">
-                <input
-                  aria-label="Escribe tu mensaje"
-                  className={inputClass}
-                  maxLength={2000}
-                  placeholder="Escribe tu consulta…"
-                  value={message}
-                  onChange={(event) => setMessage(event.target.value)}
-                  disabled={!sessionId || loadingHistory}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.shiftKey) {
-                      event.preventDefault()
-                      void sendMessage()
-                    }
-                  }}
-                />
-                <button type="submit" aria-label="Enviar mensaje" disabled={!message.trim() || !sessionId || sending || loadingHistory} className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[#0D5C3A] text-white transition-colors hover:bg-[#1A8A5A] disabled:cursor-not-allowed disabled:opacity-50">
-                  <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></svg>
-                </button>
-              </form>
-            )}
-            <p className="bg-white px-3 pb-2 text-center text-[10px] text-gray-500">La conversación se guarda para dar seguimiento a tu consulta.</p>
-            {error && <p role="alert" className="bg-white px-3 pb-3 text-center text-xs text-red-600">{error}</p>}
-          </div>
-        </section>
-      )}
-      <div className="flex items-center gap-2">
-        <div className="inline-flex">
-          <button
-            type="button"
-            aria-label={isOpen ? 'Cerrar asesoría' : 'Solicitar asesoría'}
-            aria-expanded={isOpen}
-            onClick={() => setIsOpen((open) => !open)}
-            className="bike-chat-widget__action flex min-h-12 items-center gap-2 rounded-full bg-[#0D5C3A] px-5 py-3.5 font-bold text-white shadow-xl transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#1A8A5A] hover:shadow-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D5C3A]"
-          >
-            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-              <path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z" />
-            </svg>
-            <span>{isOpen ? 'Cerrar chat' : 'Solicitar asesoría'}</span>
-          </button>
-        </div>
-        <button
-          type="button"
-          aria-label="Ocultar el asistente de chat"
-          title="Ocultar el asistente"
-          onClick={() => setIsDismissed(true)}
-          className="bike-chat-widget__dismiss flex h-11 w-11 items-center justify-center rounded-full bg-white text-gray-600 shadow-lg transition-colors hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D5C3A]"
-        >
-          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-            <path d="m18 6-12 12M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
-    </div>
-  )
-}
-
 // ─── Checkout ─────────────────────────────────────────────────────────────────
 
 // ─── Legal Modals ─────────────────────────────────────────────────────────────
@@ -2331,6 +2196,22 @@ function CookiesModal({ onClose }: { onClose: () => void }) {
 type PayMethod = 'efectivo'
 type CheckoutStep = 'envio' | 'pago' | 'confirmacion'
 
+const PAYMENT_POINTS = [
+  {
+    id: 'efecty',
+    label: 'Efecty',
+    hint: 'Más de 8.000 puntos en el país',
+    icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="6" width="20" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></svg>,
+  },
+  {
+    id: 'tienda',
+    label: 'Tienda BS',
+    hint: 'Paga al recoger en nuestra tienda',
+    icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M3 9 4.5 4h15L21 9M3 9h18M3 9v11h18V9M9 20v-6h6v6" /></svg>,
+  },
+]
+const PROCESSING_STEPS = ['Validando productos y stock', 'Registrando tu pedido', 'Generando tu factura']
+
 function CheckoutModal({
   items,
   user,
@@ -2361,6 +2242,14 @@ function CheckoutModal({
   })
 
   const [efectivoPunto, setEfectivoPunto] = useState('efecty')
+  const [processingStep, setProcessingStep] = useState(0)
+
+  useEffect(() => {
+    if (!processing) { setProcessingStep(0); return }
+    const timers = PROCESSING_STEPS.slice(1).map((_, index) =>
+      window.setTimeout(() => setProcessingStep(index + 1), (index + 1) * 800))
+    return () => timers.forEach((timer) => window.clearTimeout(timer))
+  }, [processing])
 
   const total = items.reduce((s, i) => s + i.price * i.qty, 0)
   const iva = Math.floor((total * 19 + 50) / 100)
@@ -2405,7 +2294,7 @@ function CheckoutModal({
           },
         },
       })
-      const minimumAnimationMs = prefersReducedMotion ? 0 : 1800
+      const minimumAnimationMs = prefersReducedMotion ? 0 : 2600
       const remainingAnimationMs = minimumAnimationMs - (performance.now() - startedAt)
       if (remainingAnimationMs > 0) {
         await new Promise<void>((resolve) => window.setTimeout(resolve, remainingAnimationMs))
@@ -2610,18 +2499,21 @@ function CheckoutModal({
                     <p className="text-xs text-gray-500 font-medium">Paga en efectivo en el punto de tu elección</p>
                     <div>
                       <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Punto de pago</label>
-                      <div className="grid grid-cols-2 gap-2">
-                        {[
-                          { id: 'efecty', label: 'Efecty' },
-                          { id: 'baloto', label: 'Baloto' },
-                          { id: 'superpagos', label: 'Su Red' },
-                          { id: 'tienda', label: 'Tienda BS' },
-                        ].map(p => (
-                          <button key={p.id} onClick={() => setEfectivoPunto(p.id)}
-                            className={`py-2.5 px-3 rounded-xl border-2 text-sm font-bold transition-all ${efectivoPunto === p.id ? 'border-[#0D5C3A] bg-[#0D5C3A]/5 text-[#0D5C3A]' : 'border-gray-200 text-gray-500 hover:border-gray-300'}`}>
-                            {p.label}
-                          </button>
-                        ))}
+                      <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Punto de pago">
+                        {PAYMENT_POINTS.map(p => {
+                          const selected = efectivoPunto === p.id
+                          return (
+                            <button key={p.id} type="button" role="radio" aria-checked={selected} onClick={() => setEfectivoPunto(p.id)}
+                              className={`pay-point ${selected ? 'is-selected' : ''}`}>
+                              <span className="pay-point__check" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3}><path d="M20 6 9 17l-5-5" /></svg>
+                              </span>
+                              <span className="pay-point__icon" aria-hidden="true">{p.icon}</span>
+                              <span className="pay-point__label">{p.label}</span>
+                              <span className="pay-point__hint">{p.hint}</span>
+                            </button>
+                          )
+                        })}
                       </div>
                     </div>
                     <div className="bg-white rounded-xl p-4 text-center">
@@ -2686,7 +2578,7 @@ function CheckoutModal({
               const subtotal = invoice.subtotal
               const iva = invoice.taxAmount
               const totalConIva = invoice.total
-              const payLabel = `Efectivo · ${invoice.paymentPoint}`
+              const payLabel = `Efectivo · ${PAYMENT_POINTS.find((point) => point.id === invoice.paymentPoint)?.label ?? invoice.paymentPoint}`
               const isPaymentSettled = ['paid', 'pagado', 'approved', 'completed'].includes(invoice.paymentStatus.trim().toLowerCase())
               const paymentStatusLabel = isPaymentSettled ? 'Pago confirmado' : 'Pago pendiente'
 
@@ -2723,7 +2615,7 @@ function CheckoutModal({
                     pdf.roundedRect(margin, top, contentWidth, 10, 2, 2, 'F')
                     pdf.setTextColor(255, 255, 255)
                     pdf.setFont('helvetica', 'bold')
-                    pdf.setFontSize(8)
+                    pdf.setFontSize(9)
                     pdf.text('PRODUCTO', margin + 4, top + 6.5)
                     pdf.text('CANT.', margin + 97, top + 6.5, { align: 'center' })
                     pdf.text('PRECIO UNITARIO', margin + 143, top + 6.5, { align: 'right' })
@@ -2735,7 +2627,7 @@ function CheckoutModal({
                     pdf.rect(0, 0, pageWidth, 16, 'F')
                     pdf.setTextColor(255, 255, 255)
                     pdf.setFont('helvetica', 'bold')
-                    pdf.setFontSize(9)
+                    pdf.setFontSize(10)
                     pdf.text(`FACTURA ${invoice.number} · CONTINUACIÓN`, margin, 10)
                     y = 22
                     drawTableHeader(y)
@@ -2751,7 +2643,7 @@ function CheckoutModal({
                   pdf.setFont('helvetica', 'bold')
                   pdf.setFontSize(16)
                   pdf.text('BS BIKE STORE', margin + 37, 21)
-                  pdf.setFontSize(8)
+                  pdf.setFontSize(9)
                   pdf.setFont('helvetica', 'normal')
                   pdf.text('NIT: 900.123.456-7', margin + 37, 28)
                   pdf.text('COMPROBANTE DE COMPRA', margin + 37, 35)
@@ -2762,7 +2654,7 @@ function CheckoutModal({
                   pdf.setFontSize(13)
                   pdf.text(invoice.number, pageWidth - margin, 24, { align: 'right' })
                   pdf.setFont('helvetica', 'normal')
-                  pdf.setFontSize(8)
+                  pdf.setFontSize(9)
                   pdf.text(invoiceDate, pageWidth - margin, 32, { align: 'right' })
 
                   const cardGap = 6
@@ -2776,12 +2668,12 @@ function CheckoutModal({
                   pdf.roundedRect(margin + cardWidth + cardGap, cardTop, cardWidth, cardHeight, 3, 3, 'FD')
                   pdf.setTextColor(13, 92, 58)
                   pdf.setFont('helvetica', 'bold')
-                  pdf.setFontSize(8)
+                  pdf.setFontSize(9)
                   pdf.text('FACTURAR A', margin + 4, cardTop + 7)
                   pdf.text('DIRECCIÓN DE ENTREGA', margin + cardWidth + cardGap + 4, cardTop + 7)
                   pdf.setFont('helvetica', 'normal')
                   pdf.setTextColor(55, 65, 65)
-                  pdf.setFontSize(8)
+                  pdf.setFontSize(9)
                   const customerLines = [user.name, user.email, form.telefono].filter(Boolean).join('\n')
                   const shippingLines = [
                     form.direccion,
@@ -2796,19 +2688,19 @@ function CheckoutModal({
                   pdf.roundedRect(margin, statusTop, contentWidth, 17, 3, 3, 'F')
                   pdf.setTextColor(isPaymentSettled ? 6 : 146, isPaymentSettled ? 95 : 64, isPaymentSettled ? 70 : 14)
                   pdf.setFont('helvetica', 'bold')
-                  pdf.setFontSize(8)
+                  pdf.setFontSize(9)
                   pdf.text(`PEDIDO #${savedOrder.id}`, margin + 4, statusTop + 7)
                   pdf.text(paymentStatusLabel.toUpperCase(), pageWidth - margin - 4, statusTop + 7, { align: 'right' })
                   pdf.setTextColor(71, 85, 82)
                   pdf.setFont('helvetica', 'normal')
-                  pdf.setFontSize(7.5)
+                  pdf.setFontSize(8.5)
                   pdf.text(`Pago: ${payLabel}`, margin + 4, statusTop + 13)
 
                   y = 119
                   drawTableHeader(y)
                   y += 12
                   pdf.setFont('helvetica', 'normal')
-                  pdf.setFontSize(8)
+                  pdf.setFontSize(9)
                   savedOrder.items.forEach((item, index) => {
                     const nameLines = pdf.splitTextToSize(item.name, 78)
                     const rowHeight = Math.max(10, nameLines.length * 4 + 5)
@@ -2839,7 +2731,7 @@ function CheckoutModal({
                   pdf.setFillColor(244, 247, 245)
                   pdf.roundedRect(totalsX, y, totalsWidth, totalsHeight, 3, 3, 'F')
                   pdf.setFont('helvetica', 'normal')
-                  pdf.setFontSize(8)
+                  pdf.setFontSize(9)
                   pdf.setTextColor(75, 85, 82)
                   pdf.text('Subtotal', totalsX + 4, y + 7)
                   pdf.text(formatCop(subtotal), pageWidth - margin - 4, y + 7, { align: 'right' })
@@ -2859,7 +2751,7 @@ function CheckoutModal({
                     pdf.setDrawColor(226, 232, 230)
                     pdf.line(margin, pageHeight - 12, pageWidth - margin, pageHeight - 12)
                     pdf.setFont('helvetica', 'normal')
-                    pdf.setFontSize(7)
+                    pdf.setFontSize(8)
                     pdf.setTextColor(120, 130, 126)
                     pdf.text('BS Bike Store · Comprobante de pedido', margin, pageHeight - 7)
                     pdf.text(`Página ${page} de ${pageCount}`, pageWidth - margin, pageHeight - 7, { align: 'right' })
@@ -2875,18 +2767,22 @@ function CheckoutModal({
               return (
                 <div className="flex flex-col gap-5 py-4">
                   {/* Success header */}
-                  <div className="flex items-center gap-4">
-                    <div className="w-12 h-12 rounded-full bg-[#0D5C3A] flex items-center justify-center shrink-0">
-                      <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+                  <div className="order-success flex items-center gap-4">
+                    <div className="order-success__badge relative w-14 h-14 rounded-full bg-[#0D5C3A] flex items-center justify-center shrink-0">
+                      <span className="order-success__ring" aria-hidden="true" />
+                      {Array.from({ length: 8 }, (_, i) => (
+                        <span key={i} className="order-success__spark" style={{ '--a': `${i * 45}deg` } as React.CSSProperties} aria-hidden="true" />
+                      ))}
+                      <svg className="order-success__check w-7 h-7 text-white" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
                     </div>
-                    <div>
+                    <div className="order-success__text">
                       <h3 className="text-xl font-black text-[#1A1A1A]" style={{fontFamily:'Montserrat,sans-serif'}}>¡Pedido confirmado!</h3>
                       <p className="text-gray-500 text-sm">Gracias, {user.name.split(' ')[0]}. Tu pedido está confirmado y en preparación. {isPaymentSettled ? 'El pago fue confirmado.' : 'El pago en efectivo quedará pendiente hasta que lo recibamos.'}</p>
                     </div>
                   </div>
 
                   {/* Invoice */}
-                  <div id="factura-bs" className="overflow-hidden rounded-2xl border border-gray-200 bg-white text-sm shadow-lg">
+                  <div id="factura-bs" className="invoice-print overflow-hidden rounded-2xl border border-gray-200 bg-white text-sm shadow-lg">
                     {/* Invoice header */}
                     <div className="invoice-header flex items-center justify-between gap-4 bg-gradient-to-r from-[#0D5C3A] to-[#176b49] px-5 py-5 text-white">
                       <div className="flex items-center gap-3">
@@ -2924,7 +2820,7 @@ function CheckoutModal({
                         <div className={`text-[10px] font-black uppercase tracking-widest ${isPaymentSettled ? 'text-emerald-800' : 'text-amber-800'}`}>Estado del pedido</div>
                         <div className={`text-xs ${isPaymentSettled ? 'text-emerald-900' : 'text-amber-900'}`}>Pedido #{savedOrder.id} · {payLabel}</div>
                       </div>
-                      <span className={`rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-wider ${isPaymentSettled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                      <span className={`invoice-stamp rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-wider ${isPaymentSettled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                         {paymentStatusLabel}
                       </span>
                     </div>
@@ -2941,8 +2837,8 @@ function CheckoutModal({
                           </tr>
                         </thead>
                         <tbody>
-                          {savedOrder.items.map(item => (
-                            <tr key={item.productId} className="border-b border-gray-50">
+                          {savedOrder.items.map((item, itemIndex) => (
+                            <tr key={item.productId} className="invoice-row border-b border-gray-50" style={{ '--i': itemIndex } as React.CSSProperties}>
                               <td className="py-2 font-semibold text-[#1A1A1A]">{item.name}</td>
                               <td className="py-2 text-center text-gray-600">{item.quantity}</td>
                               <td className="py-2 text-right text-gray-600">${item.unitPrice.toLocaleString('es-CO')}</td>
@@ -2965,7 +2861,7 @@ function CheckoutModal({
                       </div>
                       <div className="flex justify-between font-black text-[#0D5C3A] text-sm pt-1.5 border-t border-gray-300">
                         <span>TOTAL DEL PEDIDO</span>
-                        <span>${totalConIva.toLocaleString('es-CO')} COP</span>
+                        <AnimatedNumber value={totalConIva} prefix="$" suffix=" COP" duration={1300} />
                       </div>
                       <div className="flex justify-between text-gray-500 text-[11px] pt-1">
                         <span>Método de pago</span>
@@ -2980,10 +2876,10 @@ function CheckoutModal({
                   </div>
 
                   {/* Action buttons */}
-                  <div className="flex gap-3">
+                  <div className="invoice-actions flex gap-3">
                     <button
                       onClick={handleDownload}
-                      className="w-full border-2 border-[#0D5C3A] text-[#0D5C3A] font-bold py-3 rounded-full text-sm hover:bg-[#0D5C3A]/5 transition-colors flex items-center justify-center gap-2"
+                      className="brand-shine w-full border-2 border-[#0D5C3A] text-[#0D5C3A] font-bold py-3 rounded-full text-sm hover:bg-[#0D5C3A]/5 transition-colors flex items-center justify-center gap-2"
                     >
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
                       Descargar factura PDF
@@ -2992,7 +2888,7 @@ function CheckoutModal({
 
                   <button
                     onClick={() => onSuccess(savedOrder)}
-                    className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-black py-3.5 rounded-full text-sm transition-colors"
+                    className="invoice-actions w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-black py-3.5 rounded-full text-sm transition-colors"
                   >
                     Volver a la tienda
                   </button>
@@ -3015,15 +2911,40 @@ function CheckoutModal({
           </div>
 
           {processing && (
-            <div className="absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-white/95 p-6 text-center backdrop-blur-sm" role="status" aria-live="polite">
-              <div className="flex max-w-sm flex-col items-center">
-                <div className="relative mb-6 flex h-32 w-32 items-center justify-center">
-                  <span className={`absolute inset-0 rounded-full border-[3px] border-emerald-100 border-t-[#0D5C3A] ${prefersReducedMotion ? '' : 'payment-processing-ring'}`} aria-hidden="true" />
-                  <BSLogo size={82} dark />
+            <div className="pay-processing absolute inset-0 z-30 flex items-center justify-center rounded-2xl p-6 text-center" role="status" aria-live="polite">
+              <div className="flex w-full max-w-sm flex-col items-center">
+                <div className="pay-processing__wheel relative mb-6 flex h-36 w-36 items-center justify-center" aria-hidden="true">
+                  <svg className="pay-processing__spokes absolute inset-0" viewBox="0 0 120 120">
+                    <circle cx="60" cy="60" r="54" fill="none" stroke="#1A1A1A" strokeWidth="7" />
+                    <circle cx="60" cy="60" r="54" fill="none" stroke="#00e676" strokeWidth="2" strokeDasharray="10 14" />
+                    {Array.from({ length: 16 }, (_, i) => (
+                      <line key={i} x1="60" y1="60" x2={60 + 50 * Math.cos((i * Math.PI) / 8)} y2={60 + 50 * Math.sin((i * Math.PI) / 8)} stroke="#94a3b8" strokeWidth="1" />
+                    ))}
+                  </svg>
+                  <span className="pay-processing__hub flex h-16 w-16 items-center justify-center rounded-full bg-white shadow-lg">
+                    <BSLogo size={52} dark />
+                  </span>
                 </div>
                 <p className="mb-2 text-[11px] font-black uppercase tracking-[0.2em] text-[#0D5C3A]">Bike Store · Compra segura</p>
-                <h3 className="text-xl font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Registrando tu pedido</h3>
-                <p className="mt-2 max-w-xs text-sm leading-relaxed text-gray-500">Estamos guardando los productos y preparando tu comprobante. El pago en efectivo quedará pendiente hasta realizarlo.</p>
+                <h3 className="text-xl font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Procesando tu pedido</h3>
+                <div className="pay-processing__bar mt-5 w-full" aria-hidden="true">
+                  <span style={{ width: `${((processingStep + 1) / PROCESSING_STEPS.length) * 100}%` }} />
+                </div>
+                <ol className="mt-5 w-full space-y-2 text-left">
+                  {PROCESSING_STEPS.map((label, index) => {
+                    const state = index < processingStep ? 'done' : index === processingStep ? 'active' : 'idle'
+                    return (
+                      <li key={label} className={`pay-processing__step is-${state}`}>
+                        <span className="pay-processing__dot" aria-hidden="true">
+                          {state === 'done'
+                            ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3}><path d="M20 6 9 17l-5-5" /></svg>
+                            : index + 1}
+                        </span>
+                        {label}
+                      </li>
+                    )
+                  })}
+                </ol>
               </div>
             </div>
           )}
@@ -3112,25 +3033,18 @@ function AuthModal({
   onClose,
   onLogin,
   onOpenLegal,
-  resetToken,
-  onPasswordResetComplete,
 }: {
   onClose: () => void
   onLogin: (user: AuthUser) => void
   onOpenLegal: (section: 'terminos' | 'privacidad') => void
-  resetToken?: string
-  onPasswordResetComplete: () => void
 }) {
-  const [authView, setAuthView] = useState<'login' | 'register' | 'forgot' | 'forgot-sent' | 'reset' | 'reset-done'>(resetToken ? 'reset' : 'login')
+  const [authView, setAuthView] = useState<'login' | 'register'>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [confirmPwd, setConfirmPwd] = useState('')
   const [termsAccepted, setTermsAccepted] = useState(false)
-  const [forgotEmail, setForgotEmail] = useState('')
-  const [resetPassword, setResetPassword] = useState('')
-  const [confirmResetPassword, setConfirmResetPassword] = useState('')
   const [error, setError] = useState('')
   const [shake, setShake] = useState(false)
   const [showPwd, setShowPwd] = useState(false)
@@ -3198,51 +3112,6 @@ function AuthModal({
     }
   }
 
-  const handleForgotPassword = async () => {
-    setError('')
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim())) return fail('Ingresa un correo válido.')
-    setSubmitting(true)
-    try {
-      await apiRequest<{ message: string }>('/auth/forgot-password', {
-        method: 'POST',
-        body: { email: forgotEmail.trim() },
-      })
-      setAuthView('forgot-sent')
-    } catch (err) {
-      fail(err instanceof Error ? err.message : 'No fue posible procesar la solicitud. Intenta más tarde.')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  const handleResetPassword = async () => {
-    setError('')
-    const passwordBytes = new TextEncoder().encode(resetPassword).length
-    if (resetPassword.length < 12 || resetPassword.length > 72 || passwordBytes > 72
-      || !/[a-z]/.test(resetPassword) || !/[A-Z]/.test(resetPassword)
-      || !/\d/.test(resetPassword) || !/[^A-Za-z0-9]/.test(resetPassword)) {
-      return fail('Usa al menos 12 caracteres, incluyendo mayúsculas, minúsculas, un número y un símbolo.')
-    }
-    if (resetPassword !== confirmResetPassword) return fail('Las contraseñas no coinciden.')
-    if (!resetToken) return fail('El enlace no es válido o ha expirado.')
-
-    setSubmitting(true)
-    try {
-      await apiRequest<{ message: string }>('/auth/reset-password', {
-        method: 'POST',
-        body: { token: resetToken, password: resetPassword },
-      })
-      setAuthView('reset-done')
-      setResetPassword('')
-      setConfirmResetPassword('')
-      onPasswordResetComplete()
-    } catch (err) {
-      fail(err instanceof Error ? err.message : 'No fue posible restablecer la contraseña.')
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
   const inputCls = 'w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D5C3A]/30 focus:border-[#0D5C3A] transition-all'
   const registerInputCls = (field: string) => `${inputCls} ${fieldErrors[field] ? 'border-red-500 focus:border-red-500 focus:ring-red-200' : ''}`
   const clearRegisterError = (field: string) => {
@@ -3288,86 +3157,6 @@ function AuthModal({
               </div>
             )}
 
-            {/* ── Forgot Password Views ── */}
-            {authView === 'forgot' && (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 mb-1">
-                  <button onClick={() => { setAuthView('login'); setError('') }} className="text-gray-400 hover:text-[#0D5C3A] transition-colors">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M19 12H5M12 5l-7 7 7 7"/></svg>
-                  </button>
-                  <h3 className="text-sm font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Restablecer contraseña</h3>
-                </div>
-                <p className="text-[11px] text-gray-500 leading-relaxed">Ingresa tu correo y te enviaremos las instrucciones. Revisa también tu carpeta de spam.</p>
-                <div>
-                  <label className="block text-[10px] font-bold text-gray-400 mb-1 uppercase tracking-wider">Correo electrónico</label>
-                  <input className={inputCls} type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="tu@correo.com" onKeyDown={(e) => e.key === 'Enter' && void handleForgotPassword()} />
-                </div>
-                {error && <p className="text-[11px] text-red-500 font-semibold">{error}</p>}
-                <button
-                  onClick={() => void handleForgotPassword()}
-                  disabled={submitting}
-                  className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-bold py-2 rounded-xl text-sm transition-all duration-200 disabled:opacity-60"
-                >
-                  {submitting ? 'Enviando…' : 'Enviar instrucciones'}
-                </button>
-              </div>
-            )}
-
-            {authView === 'forgot-sent' && (
-              <div className="space-y-3 text-center">
-                <div className="w-12 h-12 rounded-full bg-[#0D5C3A]/10 flex items-center justify-center mx-auto">
-                  <svg className="w-6 h-6 text-[#0D5C3A]" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                  </svg>
-                </div>
-                <div>
-                  <h3 className="text-sm font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Solicitud recibida</h3>
-                  <p className="text-[11px] text-gray-500 mt-0.5">Si el correo está asociado a una cuenta activa, recibirás instrucciones para restablecer la contraseña.</p>
-                </div>
-                <div className="bg-[#0D5C3A]/5 rounded-xl p-3 text-left space-y-1.5">
-                  {['Abre el correo de BS Bike Store','Haz clic en el enlace para restablecer','Crea tu nueva contraseña','Inicia sesión normalmente'].map((s,i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <span className="w-3.5 h-3.5 rounded-full bg-[#0D5C3A] text-white text-[8px] font-black flex items-center justify-center flex-shrink-0">{i+1}</span>
-                      <p className="text-[10px] text-gray-600">{s}</p>
-                    </div>
-                  ))}
-                </div>
-                <button onClick={() => { setAuthView('login'); setForgotEmail(''); setError('') }}
-                  className="w-full border border-[#0D5C3A] text-[#0D5C3A] font-bold py-2 rounded-xl text-sm transition-all hover:bg-[#0D5C3A] hover:text-white">
-                  Volver al inicio de sesión
-                </button>
-              </div>
-            )}
-
-            {authView === 'reset' && (
-              <div className="space-y-4">
-                <h3 className="text-sm font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Crea una nueva contraseña</h3>
-                <p className="text-[11px] text-gray-500">Debe tener al menos 12 caracteres e incluir mayúsculas, minúsculas, un número y un símbolo.</p>
-                <div>
-                  <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Nueva contraseña</label>
-                  <input className={inputCls} type="password" autoComplete="new-password" minLength={12} maxLength={72} required value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Confirmar contraseña</label>
-                  <input className={inputCls} type="password" autoComplete="new-password" minLength={12} maxLength={72} required value={confirmResetPassword} onChange={(event) => setConfirmResetPassword(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void handleResetPassword()} />
-                </div>
-                {error && <p className="text-xs text-red-500 font-semibold">{error}</p>}
-                <button onClick={() => void handleResetPassword()} disabled={submitting} className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-black py-3 rounded-xl text-sm transition-colors disabled:opacity-60">
-                  {submitting ? 'Actualizando…' : 'Actualizar contraseña'}
-                </button>
-              </div>
-            )}
-
-            {authView === 'reset-done' && (
-              <div className="space-y-3 text-center">
-                <h3 className="text-sm font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>Contraseña actualizada</h3>
-                <p className="text-[11px] text-gray-500">Tu contraseña se cambió correctamente. Inicia sesión con la nueva contraseña.</p>
-                <button onClick={() => { setAuthView('login'); setError('') }} className="w-full bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-bold py-2 rounded-xl text-sm transition-colors">
-                  Ir a iniciar sesión
-                </button>
-              </div>
-            )}
-
             {authView === 'login' ? (
               <div className="space-y-4">
                 <div>
@@ -3386,13 +3175,6 @@ function AuthModal({
                       }
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => { setAuthView('forgot'); setError(''); setForgotEmail(email) }}
-                    className="text-[10px] text-[#0D5C3A] font-semibold hover:underline mt-1 block text-right w-full"
-                  >
-                    ¿Olvidaste tu contraseña?
-                  </button>
                 </div>
 
                 {error && <p className="text-xs text-red-500 font-semibold">{error}</p>}
@@ -3640,7 +3422,7 @@ function AdminLoginPage({ onSuccess, onBack }: { onSuccess: (user: AuthUser) => 
 
 // ─── Admin Panel ──────────────────────────────────────────────────────────────
 
-type AdminSection = 'dashboard' | 'productos' | 'ofertas' | 'inventario' | 'usuarios' | 'clientes' | 'reportes' | 'pedidos' | 'taller' | 'chats'
+type AdminSection = 'dashboard' | 'productos' | 'ofertas' | 'inventario' | 'usuarios' | 'clientes' | 'reportes' | 'pedidos' | 'taller'
 type DashboardOrdersFilter = 'todos' | 'por-atender' | 'pendiente' | 'por-entregar' | 'en_proceso' | 'entregado'
 type DashboardActiveFilter = 'all' | 'active'
 type InventoryStockFilter = 'all' | 'critical' | 'empty'
@@ -3661,32 +3443,9 @@ interface ServiceAppointment {
   createdAt: string
 }
 
-interface AdminChatSession {
-  sessionId: string
-  userId: number | null
-  contactName: string | null
-  contactEmail: string | null
-  contactPhone: string | null
-  escalationRequested: boolean | number
-  escalationRequest: string | null
-  createdAt: string
-  updatedAt: string
-  latestMessage: string | null
-  latestMessageAt: string | null
-  messageCount: number
-}
-
-interface AdminChatMessage {
-  id: number
-  sender: 'user' | 'assistant'
-  message: string
-  createdAt: string
-}
-
 interface AdminNotifications {
   pendingOrders: number
   pendingAppointments: number
-  escalations: number
   criticalProducts: number
 }
 
@@ -3696,7 +3455,6 @@ const ADMIN_ROUTE_SECTIONS: Record<string, AdminSection> = {
   '/admin/clientes': 'clientes',
   '/admin/inventario': 'inventario',
   '/admin/taller': 'taller',
-  '/admin/chats': 'chats',
 }
 
 function getAdminSectionFromPath(pathname: string): AdminSection {
@@ -3757,6 +3515,72 @@ const INIT_CLIENTS: AdminClient[] = [
 ]
 
 const ADMIN_PAGE_SIZE = 10
+
+function ExcelIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#21A366" d="M14 2H6.5A1.5 1.5 0 0 0 5 3.5v17A1.5 1.5 0 0 0 6.5 22h11a1.5 1.5 0 0 0 1.5-1.5V7z" />
+      <path fill="#185C37" d="M14 2v3.5A1.5 1.5 0 0 0 15.5 7H19z" />
+      <rect x="2" y="9" width="11" height="10" rx="1.5" fill="#107C41" />
+      <path fill="#fff" d="m4.6 11.2h1.9l1 1.9 1-1.9h1.8l-1.85 2.8 1.9 2.8H8.5l-1.05-1.95-1.05 1.95H4.55l1.9-2.85z" />
+    </svg>
+  )
+}
+
+function PdfIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#F87171" d="M14 2H6.5A1.5 1.5 0 0 0 5 3.5v17A1.5 1.5 0 0 0 6.5 22h11a1.5 1.5 0 0 0 1.5-1.5V7z" />
+      <path fill="#B91C1C" d="M14 2v3.5A1.5 1.5 0 0 0 15.5 7H19z" />
+      <rect x="2" y="10" width="13" height="8" rx="1.5" fill="#DC2626" />
+      <text x="8.5" y="16.1" fill="#fff" fontFamily="Arial, sans-serif" fontSize="5.2" fontWeight="700" textAnchor="middle">PDF</text>
+    </svg>
+  )
+}
+
+/** Par de botones de descarga Excel / PDF con estilo de marca. */
+function ExportButtons({
+  onExcel,
+  onPdf,
+  label,
+  className = '',
+}: {
+  onExcel: () => void
+  onPdf: () => void
+  /** Texto que describe qué se descarga, p. ej. "pedidos". */
+  label: string
+  className?: string
+}) {
+  return (
+    <div className={`admin-export flex items-center gap-2 ${className}`} role="group" aria-label={`Descargar ${label}`}>
+      <button type="button" onClick={onExcel} title={`Descargar ${label} en Excel`} className="admin-export__btn admin-export__btn--excel">
+        <ExcelIcon className="h-5 w-5" />
+        <span>Excel</span>
+      </button>
+      <button type="button" onClick={onPdf} title={`Descargar ${label} en PDF`} className="admin-export__btn admin-export__btn--pdf">
+        <PdfIcon className="h-5 w-5" />
+        <span>PDF</span>
+      </button>
+    </div>
+  )
+}
+
+const APPOINTMENT_STATUS_LABELS: Record<AppointmentStatus, string> = {
+  all: 'Todos',
+  pending: 'Pendiente',
+  in_progress: 'En proceso',
+  completed: 'Completada',
+  cancelled: 'Cancelada',
+}
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  pendiente: 'Pendiente',
+  en_proceso: 'En proceso',
+  enviado: 'Enviado',
+  entregado: 'Entregado',
+  cancelado: 'Cancelado',
+}
+const formatOrderStatus = (status: string) => ORDER_STATUS_LABELS[status] ?? status
+const fileDate = () => new Date().toLocaleDateString('sv-SE')
 
 function AdminPagination({ page, total, onChange }: { page: number; total: number; onChange: (page: number) => void }) {
   const pageCount = Math.max(1, Math.ceil(total / ADMIN_PAGE_SIZE))
@@ -3820,7 +3644,6 @@ function AdminPanel({
       clientes: '/admin/clientes',
       inventario: '/admin/inventario',
       taller: '/admin/taller',
-      chats: '/admin/chats',
     }
     const pathname = paths[nextSection] ?? '/'
     const routeQuery = query ?? (
@@ -3990,65 +3813,21 @@ function AdminPanel({
   const [orderStatuses, setOrderStatuses] = useState<Record<string, string>>({})
   const [paymentConfirmingOrderId, setPaymentConfirmingOrderId] = useState<string | null>(null)
   const [appointments, setAppointments] = useState<ServiceAppointment[]>([])
-  const [adminChats, setAdminChats] = useState<AdminChatSession[]>([])
-  const [adminChatMessages, setAdminChatMessages] = useState<AdminChatMessage[]>([])
-  const [selectedAdminChat, setSelectedAdminChat] = useState<AdminChatSession | null>(null)
   const [adminNotifications, setAdminNotifications] = useState<AdminNotifications>({
     pendingOrders: 0,
     pendingAppointments: 0,
-    escalations: 0,
     criticalProducts: 0,
   })
-  const [adminChatsLoading, setAdminChatsLoading] = useState(false)
-  const [adminChatMessagesLoading, setAdminChatMessagesLoading] = useState(false)
-  const [adminChatsError, setAdminChatsError] = useState('')
   useEffect(() => {
     void apiRequest<{ items: ServiceAppointment[] }>('/admin/appointments')
       .then(({ items }) => setAppointments(items))
       .catch((error: unknown) => window.alert(error instanceof Error ? error.message : 'No fue posible cargar las citas del taller.'))
   }, [])
   useEffect(() => {
-    let active = true
-    const refreshAdminCommunications = async () => {
-      try {
-        const [chatResponse, notifications] = await Promise.all([
-          apiRequest<{ items: AdminChatSession[] }>('/admin/chats'),
-          apiRequest<AdminNotifications>('/admin/notifications'),
-        ])
-        if (!active) return
-        setAdminChats(chatResponse.items)
-        setAdminNotifications(notifications)
-        setAdminChatsError('')
-      } catch (error) {
-        if (active) setAdminChatsError(error instanceof Error ? error.message : 'No fue posible cargar chats y notificaciones.')
-      } finally {
-        if (active) setAdminChatsLoading(false)
-      }
-    }
-    setAdminChatsLoading(true)
-    void refreshAdminCommunications()
-    const refreshTimer = window.setInterval(() => void refreshAdminCommunications(), 30_000)
-    return () => {
-      active = false
-      window.clearInterval(refreshTimer)
-    }
+    void apiRequest<AdminNotifications>('/admin/notifications')
+      .then(setAdminNotifications)
+      .catch((error: unknown) => window.alert(error instanceof Error ? error.message : 'No fue posible cargar las notificaciones.'))
   }, [])
-  const openAdminChat = async (session: AdminChatSession) => {
-    setSelectedAdminChat(session)
-    setAdminChatMessages([])
-    setAdminChatMessagesLoading(true)
-    setAdminChatsError('')
-    try {
-      const { items } = await apiRequest<{ items: AdminChatMessage[] }>(
-        `/admin/chats/${encodeURIComponent(session.sessionId)}`,
-      )
-      setAdminChatMessages(items)
-    } catch (error) {
-      setAdminChatsError(error instanceof Error ? error.message : 'No fue posible cargar la conversación.')
-    } finally {
-      setAdminChatMessagesLoading(false)
-    }
-  }
   useEffect(() => {
     void apiRequest<{
       id: number
@@ -4085,10 +3864,6 @@ function AdminPanel({
       .catch((error: unknown) => window.alert(error instanceof Error ? error.message : 'No fue posible cargar los pedidos.'))
   }, [])
 
-  // Quick sale (guest purchase)
-  const [showQuickSale, setShowQuickSale] = useState(false)
-  const [quickSale, setQuickSale] = useState({ productId: '', qty: '1', buyerName: '', phone: '' })
-
   // Edit order
   type OrderRow = typeof MOCK_ORDERS[0] & { invoiceNumber?: string; paymentStatus?: string }
   const [editingOrder, setEditingOrder] = useState<OrderRow | null>(null)
@@ -4103,7 +3878,6 @@ function AdminPanel({
     { id: 'usuarios', label: 'Usuarios', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><circle cx="12" cy="8" r="4"/><path d="M6 20v-2a6 6 0 0 1 12 0v2"/></svg> },
     { id: 'clientes', label: 'Clientes', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg> },
     { id: 'reportes', label: 'Reportes', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg> },
-    { id: 'chats', label: 'Chats y alertas', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="w-5 h-5"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/></svg> },
   ]
 
   const handleImgUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -4455,43 +4229,7 @@ function AdminPanel({
     setShowAddOffer(true)
   }
 
-  const saveQuickSale = () => {
-    if (quickSale.buyerName.trim().length < 2 || !quickSale.productId) return
-    const quantity = Number(quickSale.qty)
-    if (!Number.isInteger(quantity) || quantity < 1) {
-      window.alert('La cantidad debe ser un número entero mayor que cero.')
-      return
-    }
-    const prod = adminProducts.find(p => String(p.id) === quickSale.productId)
-    if (!prod) return
-    const newId = `BS-${String(Date.now()).slice(-6)}`
-    const newOrder = {
-      id: newId,
-      client: quickSale.buyerName.trim() + ' (Visita)',
-      email: quickSale.phone || '—',
-      product: prod.name,
-      total: prod.price * quantity,
-      status: 'pendiente',
-      date: new Date().toISOString().split('T')[0],
-      city: 'En tienda',
-      payMethod: 'efectivo',
-    }
-    setOrders(prev => [newOrder, ...prev])
-    setOrderStatuses(prev => ({ ...prev, [newId]: 'pendiente' }))
-    setShowQuickSale(false)
-    setQuickSale({ productId: '', qty: '1', buyerName: '', phone: '' })
-    navigateToOrders('todos')
-  }
-
-  const exportClientXlsx = () => downloadXlsx([
-    ['Cliente', 'Correo', 'Teléfono', 'Pedidos', 'Total gastado (COP)', 'Último pedido'],
-    ...clients.map((client) => [client.name, client.email, client.phone, client.orders, client.totalSpent, client.lastOrder ?? '']),
-  ], 'informe-clientes')
-
   const orderReportHeaders = ['Fecha', 'Pedido', 'Cliente', 'Correo', 'Productos', 'Ciudad', 'Método de pago', 'Total (COP)']
-  const orderReportRows = orders.map((order) => [
-    order.date, order.id, order.client, order.email, order.product, order.city, order.payMethod, order.total,
-  ])
   const allSalesOrders = orders.filter((order) => (orderStatuses[order.id] ?? order.status) !== 'cancelado')
   const salesOrders = allSalesOrders.filter((order) =>
     salesFilter === 'all' || (orderStatuses[order.id] ?? order.status) === 'entregado'
@@ -4501,44 +4239,20 @@ function AdminPanel({
   ])
   const allSalesRevenue = allSalesOrders.reduce((total, order) => total + order.total, 0)
   const salesRevenue = salesOrders.reduce((total, order) => total + order.total, 0)
-  const reportPdf = (title: string, headers: string[], rows: (string | number)[][]) => {
-    const reportWindow = window.open('', '_blank')
-    if (!reportWindow) {
-      window.alert('Permite las ventanas emergentes para imprimir el informe como PDF.')
-      return
-    }
-    const escapeHtml = (value: string | number) => String(value).replace(/[&<>"']/g, (character) => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-    })[character]!)
-    const head = headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')
-    const body = rows.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(value)}</td>`).join('')}</tr>`).join('')
-    reportWindow.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>body{font:14px Arial,sans-serif;margin:32px;color:#000}h1{color:#000}p{color:#000}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border:1px solid #bbb;color:#000}th{background:#f4f4f5;color:#000}@media print{body{margin:12mm}}</style></head><body><h1>${escapeHtml(title)}</h1><p>BS Bike Store · ${new Date().toLocaleDateString('es-CO')}</p><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></body></html>`)
-    reportWindow.document.close()
-    reportWindow.focus()
-    reportWindow.setTimeout(() => reportWindow.print(), 250)
-  }
-  const exportClientPdf = () => reportPdf(
-    'Informe de clientes',
-    ['Cliente', 'Correo', 'Teléfono', 'Pedidos', 'Total gastado (COP)', 'Último pedido'],
-    clients.map((client) => [client.name, client.email, client.phone, client.orders, client.totalSpent, client.lastOrder ?? '']),
-  )
-  const exportSalesXlsx = () => downloadXlsx([
-    ['Fecha', 'Pedido', 'Cliente', 'Correo', 'Productos', 'Ciudad', 'Método de pago', 'Total (COP)'],
+  const exportReportsXlsx = () => downloadXlsx([
+    ['INFORME DE VENTAS'],
+    ['Filtro aplicado', salesFilter === 'all' ? 'Todas las ventas' : 'Ventas entregadas'],
+    orderReportHeaders,
     ...salesReportRows,
     [],
+    ['Resumen de ventas'],
     ['Ventas totales (COP)', salesRevenue],
     ['Pedidos incluidos', salesOrders.length],
-  ], 'informe-ventas')
-  const exportSalesPdf = () => reportPdf(
-    'Informe de ventas y pedidos',
-    orderReportHeaders,
-    [...salesReportRows, ['', '', '', '', '', '', 'Ventas totales (COP)', salesRevenue]],
-  )
-  const exportOrdersXlsx = () => downloadXlsx([
-    orderReportHeaders,
-    ...orderReportRows,
-  ], 'informe-pedidos')
-  const exportOrdersPdf = () => reportPdf('Informe de pedidos', orderReportHeaders, orderReportRows)
+    [],
+    ['INFORME DE CLIENTES'],
+    ['Cliente', 'Correo', 'Teléfono', 'Pedidos', 'Total gastado (COP)', 'Último pedido'],
+    ...clients.map((client) => [client.name, client.email, client.phone, client.orders, client.totalSpent, client.lastOrder ?? '']),
+  ], `reportes-bike-store-${fileDate()}`)
   const filteredClients = clients.filter((c) =>
     (clientsFilter === 'all' || c.active) &&
     (c.name.toLowerCase().includes(clientSearch.toLowerCase()) ||
@@ -4580,11 +4294,155 @@ function AdminPanel({
   const filteredAppointments = appointments.filter((appointment) =>
     appointmentsFilter === 'all' || appointment.status === appointmentsFilter
   )
-  const notificationTotal = adminNotifications.pendingOrders
-    + adminNotifications.pendingAppointments
-    + adminNotifications.escalations
-    + adminNotifications.criticalProducts
+  // ── Exportaciones Excel / PDF por sección ──
+  const salesFilterLabel = salesFilter === 'all' ? 'Todas las ventas' : 'Ventas entregadas'
+  const orderStatusOf = (order: (typeof orders)[number]) => formatOrderStatus(normalizeOrderStatus(orderStatuses[order.id] || order.status))
+  const ordersExportHeaders = [...orderReportHeaders.slice(0, 7), 'Estado', 'Total (COP)']
+  const ordersExportRows = filteredOrders.map((order) => [
+    order.date, order.id, order.client, order.email, order.product, order.city, order.payMethod, orderStatusOf(order), order.total,
+  ])
+  const ordersFilterLabel = ({
+    todos: 'Todos los pedidos', 'por-atender': 'Por atender', pendiente: 'Pendientes de pago',
+    'por-entregar': 'Por entregar', en_proceso: 'En proceso', entregado: 'Entregados',
+  } as Record<DashboardOrdersFilter, string>)[filtroEstado]
+  const exportOrdersXlsx = () => downloadXlsx([
+    ['INFORME DE PEDIDOS'], ['Filtro', ordersFilterLabel], [],
+    ordersExportHeaders, ...ordersExportRows,
+  ], `pedidos-${fileDate()}`)
+  const exportOrdersPdf = () => downloadReportPdf({
+    title: 'Informe de pedidos', subtitle: ordersFilterLabel, filename: `pedidos-${fileDate()}`,
+    sections: [{
+      summary: [['Pedidos', filteredOrders.length], ['Valor total (COP)', `$${filteredOrders.reduce((sum, order) => sum + order.total, 0).toLocaleString('es-CO')}`]],
+      headers: ordersExportHeaders, rows: ordersExportRows, emptyMessage: 'No hay pedidos para este filtro.',
+    }],
+  })
 
+  const clientsExportHeaders = ['Cliente', 'Correo', 'Teléfono', 'Pedidos', 'Total gastado (COP)', 'Último pedido', 'Estado']
+  const clientsExportRows = (list: AdminClient[]) => list.map((client) => [
+    client.name, client.email, client.phone, client.orders, client.totalSpent, client.lastOrder ?? '—', client.active ? 'Activo' : 'Inactivo',
+  ])
+  const exportReportsPdf = () => downloadReportPdf({
+    title: 'Informe de ventas', subtitle: salesFilterLabel, filename: `reportes-bike-store-${fileDate()}`,
+    sections: [
+      {
+        heading: 'Resumen de ventas',
+        summary: [
+          ['Ventas registradas (COP)', `$${salesRevenue.toLocaleString('es-CO')}`],
+          ['Pedidos incluidos', salesOrders.length],
+          ['Promedio por pedido (COP)', `$${Math.round(salesOrders.length ? salesRevenue / salesOrders.length : 0).toLocaleString('es-CO')}`],
+          ['Clientes activos', clients.filter((client) => client.active).length],
+        ],
+      },
+      { heading: 'Detalle de ventas', headers: orderReportHeaders, rows: salesReportRows, emptyMessage: 'No hay ventas para este filtro.' },
+      { heading: 'Clientes', headers: clientsExportHeaders, rows: clientsExportRows([...clients].sort((a, b) => b.totalSpent - a.totalSpent)) },
+    ],
+  })
+
+  const exportClientsXlsx = () => downloadXlsx([clientsExportHeaders, ...clientsExportRows(filteredClients)], `clientes-${fileDate()}`)
+  const exportClientsPdf = () => downloadReportPdf({
+    title: 'Informe de clientes', subtitle: clientsFilter === 'all' ? 'Todos los clientes' : 'Clientes activos', filename: `clientes-${fileDate()}`,
+    sections: [{
+      summary: [['Clientes', filteredClients.length], ['Total gastado (COP)', `$${filteredClients.reduce((sum, client) => sum + client.totalSpent, 0).toLocaleString('es-CO')}`]],
+      headers: clientsExportHeaders, rows: clientsExportRows(filteredClients),
+    }],
+  })
+
+  const productsExportHeaders = ['ID', 'Producto', 'Categoría', 'Precio (COP)', 'Stock', 'Estado', 'Oferta']
+  const productsExportRows = (list: AdminProduct[]) => list.map((product) => [
+    product.id, product.name, product.category, product.price, product.stock,
+    product.active ? 'Activo' : 'Inactivo', product.offerTitle ?? '—',
+  ])
+  const exportProductsXlsx = () => downloadXlsx([productsExportHeaders, ...productsExportRows(filteredProducts)], `productos-${fileDate()}`)
+  const exportProductsPdf = () => downloadReportPdf({
+    title: 'Catálogo de productos', filename: `productos-${fileDate()}`,
+    sections: [{ summary: [['Productos', filteredProducts.length], ['Activos', filteredProducts.filter((product) => product.active).length]], headers: productsExportHeaders, rows: productsExportRows(filteredProducts) }],
+  })
+
+  const inventoryExportHeaders = ['ID', 'Producto', 'Categoría', 'Stock', 'Nivel', 'Precio (COP)', 'Valor en stock (COP)']
+  const inventoryExportRows = filteredInventoryProducts.map((product) => [
+    product.id, product.name, product.category, product.stock,
+    product.stock === 0 ? 'Sin stock' : product.stock <= 3 ? 'Crítico' : 'Normal',
+    product.price, product.price * product.stock,
+  ])
+  const exportInventoryXlsx = () => downloadXlsx([inventoryExportHeaders, ...inventoryExportRows], `inventario-${fileDate()}`)
+  const exportInventoryPdf = () => downloadReportPdf({
+    title: 'Informe de inventario', filename: `inventario-${fileDate()}`,
+    sections: [{
+      summary: [
+        ['Productos', filteredInventoryProducts.length],
+        ['Unidades', filteredInventoryProducts.reduce((sum, product) => sum + product.stock, 0)],
+        ['Stock crítico', filteredInventoryProducts.filter((product) => product.stock > 0 && product.stock <= 3).length],
+        ['Sin stock', filteredInventoryProducts.filter((product) => product.stock === 0).length],
+      ],
+      headers: inventoryExportHeaders, rows: inventoryExportRows,
+    }],
+  })
+
+  const offersExportHeaders = ['Oferta', 'Código', 'Descuento (%)', 'Desde', 'Hasta', 'Productos', 'Estado']
+  const offersExportRows = offers.map((offer) => [
+    offer.title, offer.code, offer.discount, offer.validFrom, offer.validUntil ?? 'Sin fecha fin', offer.productIds.length, offer.active ? 'Activa' : 'Inactiva',
+  ])
+  const exportOffersXlsx = () => downloadXlsx([offersExportHeaders, ...offersExportRows], `ofertas-${fileDate()}`)
+  const exportOffersPdf = () => downloadReportPdf({
+    title: 'Informe de ofertas', filename: `ofertas-${fileDate()}`,
+    sections: [{ summary: [['Ofertas', offers.length], ['Activas', offers.filter((offer) => offer.active).length]], headers: offersExportHeaders, rows: offersExportRows }],
+  })
+
+  const usersExportHeaders = ['ID', 'Nombre', 'Correo', 'Rol', 'Creado', 'Estado']
+  const usersExportRows = filteredUsers.map((user) => [
+    user.id, user.name, user.email, 'Administrador', user.createdAt, user.active ? 'Activo' : 'Inactivo',
+  ])
+  const exportUsersXlsx = () => downloadXlsx([usersExportHeaders, ...usersExportRows], `usuarios-${fileDate()}`)
+  const exportUsersPdf = () => downloadReportPdf({
+    title: 'Usuarios administradores', filename: `usuarios-${fileDate()}`, orientation: 'portrait',
+    sections: [{ headers: usersExportHeaders, rows: usersExportRows }],
+  })
+
+  const appointmentsExportHeaders = ['ID', 'Cliente', 'Teléfono', 'Servicio', 'Tipo', 'Bicicleta', 'Fecha y hora', 'Estado', 'Observaciones']
+  const appointmentsExportRows = (list: ServiceAppointment[]) => list.map((appointment) => [
+    appointment.id, appointment.customerName, appointment.phone, appointment.serviceName, appointment.serviceType ?? '—',
+    appointment.bike, formatAppointmentDate(appointment.scheduledAt), APPOINTMENT_STATUS_LABELS[appointment.status], appointment.observations || '—',
+  ])
+  const exportAppointmentsXlsx = () => downloadXlsx([appointmentsExportHeaders, ...appointmentsExportRows(filteredAppointments)], `agenda-taller-${fileDate()}`)
+  const exportAppointmentsPdf = () => downloadReportPdf({
+    title: 'Agenda del taller', subtitle: APPOINTMENT_STATUS_LABELS[appointmentsFilter], filename: `agenda-taller-${fileDate()}`,
+    sections: [{ summary: [['Citas', filteredAppointments.length]], headers: appointmentsExportHeaders, rows: appointmentsExportRows(filteredAppointments), emptyMessage: 'No hay citas para este filtro.' }],
+  })
+
+  // Reporte general del dashboard: KPIs + notificaciones + stock crítico + clientes + agenda + ventas.
+  const dashboardKpis: [string, string | number][] = [
+    ['Total ventas (COP)', `$${allSalesRevenue.toLocaleString('es-CO')}`],
+    ['Pedidos totales', orders.length],
+    ['Pedidos entregados', orders.filter((order) => normalizeOrderStatus(orderStatuses[order.id] || order.status) === 'entregado').length],
+    ['Pedidos por atender', orders.filter((order) => isOrderAwaitingAttention({ ...order, status: orderStatuses[order.id] || order.status })).length],
+    ['Clientes activos', clients.filter((client) => client.active).length],
+    ['Productos activos', adminProducts.filter((product) => product.active && product.stock > 0).length],
+    ['Pedidos pendientes de pago', adminNotifications.pendingOrders],
+    ['Citas pendientes', adminNotifications.pendingAppointments],
+  ]
+  const upcomingAppointments = appointments
+    .filter((appointment) => appointment.status === 'pending' || appointment.status === 'in_progress')
+    .slice()
+    .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
+  const criticalStockRows = criticalStockProducts.map((product) => [product.id, product.name, product.category, product.stock, product.stock === 0 ? 'Sin stock' : 'Crítico'])
+  const exportDashboardXlsx = () => downloadXlsx([
+    ['REPORTE GENERAL · BS BIKE STORE'], ['Generado', new Date().toLocaleString('es-CO')], [],
+    ['INDICADORES'], ...dashboardKpis, [],
+    ['STOCK CRÍTICO'], ['ID', 'Producto', 'Categoría', 'Stock', 'Nivel'], ...criticalStockRows, [],
+    ['AGENDA DEL TALLER (PENDIENTES Y EN PROCESO)'], appointmentsExportHeaders, ...appointmentsExportRows(upcomingAppointments), [],
+    ['VENTAS'], orderReportHeaders, ...allSalesOrders.map((order) => [order.date, order.id, order.client, order.email, order.product, order.city, order.payMethod, order.total]), [],
+    ['CLIENTES'], clientsExportHeaders, ...clientsExportRows(clients),
+  ], `reporte-general-${fileDate()}`)
+  const exportDashboardPdf = () => downloadReportPdf({
+    title: 'Reporte general', subtitle: 'Resumen del panel administrativo', filename: `reporte-general-${fileDate()}`,
+    sections: [
+      { heading: 'Indicadores', summary: dashboardKpis },
+      { heading: 'Stock crítico', headers: ['ID', 'Producto', 'Categoría', 'Stock', 'Nivel'], rows: criticalStockRows, emptyMessage: 'Todo el stock en buen nivel.' },
+      { heading: 'Agenda del taller', headers: appointmentsExportHeaders, rows: appointmentsExportRows(upcomingAppointments), emptyMessage: 'No hay citas pendientes o en proceso.' },
+      { heading: 'Ventas', headers: orderReportHeaders, rows: allSalesOrders.map((order) => [order.date, order.id, order.client, order.email, order.product, order.city, order.payMethod, order.total]), emptyMessage: 'Aún no hay ventas registradas.' },
+      { heading: 'Clientes', headers: clientsExportHeaders, rows: clientsExportRows(clients) },
+    ],
+  })
   const inputCls = 'w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D5C3A]/30 focus:border-[#0D5C3A] transition-all'
   const btnPrimary = 'bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white font-bold px-4 py-2 rounded-xl text-sm transition-colors'
   const btnOutline = 'border border-gray-200 hover:border-[#0D5C3A] text-gray-600 hover:text-[#0D5C3A] font-semibold px-4 py-2 rounded-xl text-sm transition-colors'
@@ -4620,9 +4478,6 @@ function AdminPanel({
               {sidebarOpen && (
                 <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
                   <span>{item.label}</span>
-                  {item.id === 'chats' && notificationTotal > 0 && (
-                    <span className="rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-black text-white">{notificationTotal}</span>
-                  )}
                 </span>
               )}
             </button>
@@ -4645,8 +4500,8 @@ function AdminPanel({
       {/* Main content */}
       <div className="flex-1 overflow-y-auto">
         {/* Top bar */}
-        <header className="bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between sticky top-0 z-10">
-          <h1 className="text-lg font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>
+        <header className="admin-topbar bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between sticky top-0 z-10">
+          <h1 key={section} className="admin-topbar__title text-lg font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>
             {navItems.find((n) => n.id === section)?.label}
           </h1>
           <div className="flex items-center gap-3">
@@ -4655,75 +4510,18 @@ function AdminPanel({
               onClick={onToggleTheme}
               aria-label={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
               title={darkMode ? 'Modo claro' : 'Modo oscuro'}
-              className="flex items-center gap-2 border border-gray-200 px-3 py-2 rounded-xl text-xs font-bold text-gray-700 hover:bg-gray-50 transition-colors"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 text-gray-700 transition-colors hover:bg-gray-50"
             >
-              <span aria-hidden="true">{darkMode ? '☀️' : '🌙'}</span>
-              <span className="hidden sm:inline">{darkMode ? 'Modo claro' : 'Modo oscuro'}</span>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className={`h-5 w-5 ${darkMode ? 'text-yellow-400' : 'text-gray-700'}`}>
+                {darkMode
+                  ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></>
+                  : <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" />}
+              </svg>
             </button>
-            <button
-              onClick={() => setShowQuickSale(true)}
-              className="flex items-center gap-2 bg-[#0D5C3A] hover:bg-[#1A8A5A] text-white text-xs font-bold px-3 py-2 rounded-xl transition-colors"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="w-4 h-4"><path d="M12 5v14M5 12h14"/></svg>
-              Venta rápida
-            </button>
-            <div className="w-8 h-8 rounded-full bg-[#0D5C3A] flex items-center justify-center text-white text-xs font-bold">A</div>
+            <div className="admin-avatar w-8 h-8 rounded-full bg-[#0D5C3A] flex items-center justify-center text-white text-xs font-bold">A</div>
             <span className="text-sm font-semibold text-gray-700 hidden sm:block">Administrador</span>
           </div>
 
-          {/* Quick Sale Modal */}
-          {showQuickSale && (
-            <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setShowQuickSale(false)}>
-              <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-2xl modal-animate" onClick={e => e.stopPropagation()}>
-                <div className="flex items-center justify-between mb-5">
-                  <div>
-                    <h3 className="font-black text-[#1A1A1A] text-base" style={{fontFamily:'Montserrat,sans-serif'}}>Venta rápida</h3>
-                    <p className="text-xs text-gray-500 mt-0.5">Registra una compra sin crear cliente</p>
-                  </div>
-                  <button onClick={() => setShowQuickSale(false)} className="w-8 h-8 rounded-full bg-gray-100 text-gray-700 hover:bg-red-50 hover:text-red-500 flex items-center justify-center transition-colors">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
-                  </button>
-                </div>
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Producto *</label>
-                    <select className={inputCls} value={quickSale.productId} onChange={e => setQuickSale(q => ({...q, productId: e.target.value}))}>
-                      <option value="">— Selecciona un producto —</option>
-                      {adminProducts.filter(p => p.stock > 0).map(p => (
-                        <option key={p.id} value={String(p.id)}>{p.name} · ${p.price.toLocaleString('es-CO')}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Cantidad</label>
-                    <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" min="1" value={quickSale.qty} onKeyDown={handleDigitsOnlyKeyDown} onChange={e => setQuickSale(q => ({...q, qty: digitsOnly(e.target.value)}))} />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Nombre del comprador *</label>
-                    <input className={inputCls} required minLength={2} maxLength={120} placeholder="Nombre completo" value={quickSale.buyerName} onChange={e => setQuickSale(q => ({...q, buyerName: e.target.value}))} />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Teléfono (opcional)</label>
-                    <input className={inputCls} type="tel" inputMode="numeric" pattern="[0-9]{7,15}" maxLength={15} placeholder="3001234567" value={quickSale.phone} onKeyDown={handleDigitsOnlyKeyDown} onChange={e => setQuickSale(q => ({...q, phone: digitsOnly(e.target.value)}))} />
-                  </div>
-                  {quickSale.productId && (
-                    <div className="bg-[#F4F4F5] rounded-xl px-4 py-3 flex justify-between items-center">
-                      <span className="text-xs font-bold text-gray-500">Total estimado</span>
-                      <span className="font-black text-[#0D5C3A]">
-                        ${((adminProducts.find(p=>String(p.id)===quickSale.productId)?.price||0) * Math.max(1,Number(quickSale.qty))).toLocaleString('es-CO')} COP
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <div className="flex gap-3 mt-6">
-                  <button onClick={saveQuickSale} disabled={quickSale.buyerName.trim().length < 2 || !quickSale.productId} className="flex-1 bg-[#0D5C3A] hover:bg-[#1A8A5A] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2.5 rounded-xl text-sm transition-colors">
-                    Registrar venta
-                  </button>
-                  <button onClick={() => setShowQuickSale(false)} className={btnOutline}>Cancelar</button>
-                </div>
-              </div>
-            </div>
-          )}
         </header>
 
         <div className="p-6">
@@ -4733,16 +4531,24 @@ function AdminPanel({
           {/* ── DASHBOARD ── */}
           {section === 'dashboard' && (
             <div>
-              <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
+              <div className="admin-report-bar mb-6 flex flex-col gap-3 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-sm font-black uppercase tracking-wide text-[#1A1A1A]">Reporte general</h2>
+                  <p className="text-xs text-gray-500">Indicadores, stock crítico, agenda, ventas y clientes en un solo archivo.</p>
+                </div>
+                <ExportButtons label="el reporte general" onExcel={exportDashboardXlsx} onPdf={exportDashboardPdf} />
+              </div>
+              <div className="admin-stagger grid grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
                 {[
-                  { label: 'Total Ventas', value: `$${(allSalesRevenue/1000000).toFixed(1)}M`, sub: 'ventas no canceladas', color: '#0D5C3A', action: () => navigateToAdminSection('reportes', '?view=all') },
+                  { label: 'Total Ventas', value: allSalesRevenue / 1000000, prefix: '$', suffix: 'M', decimals: 1, sub: 'ventas no canceladas', color: '#0D5C3A', action: () => navigateToAdminSection('reportes', '?view=all') },
                   { label: 'Pedidos Totales', value: orders.length, sub: `${orders.filter(o=>(orderStatuses[o.id]||o.status)==='entregado').length} entregados`, color: '#1A8A5A', action: () => navigateToOrders('todos') },
                   { label: 'Pedidos por atender', value: orders.filter((order) => isOrderAwaitingAttention({ ...order, status: orderStatuses[order.id] || order.status })).length, sub: 'pendientes de pago y por entregar', color: '#1A8A5A', action: () => navigateToOrders('por-atender') },
                   { label: 'Clientes Activos', value: clients.filter((client) => client.active).length, sub: 'registrados', color: '#1A8A5A', action: () => navigateToClients('active') },
                   { label: 'Productos Activos', value: adminProducts.filter((product) => product.active && product.stock > 0).length, sub: 'con stock disponible', color: '#1A8A5A', action: () => navigateToInventory('active') },
-                ].map((stat) => (
+                ].map((stat, statIndex) => (
                   <div
                     key={stat.label}
+                    style={{ '--i': statIndex } as React.CSSProperties}
                     role="button"
                     tabIndex={0}
                     onClick={stat.action}
@@ -4755,7 +4561,16 @@ function AdminPanel({
                     className="admin-dashboard-card bg-white rounded-2xl p-5 shadow-sm border border-gray-100 transition-all duration-200 cursor-pointer hover:-translate-y-1 hover:border-[#0D5C3A]/30 hover:shadow-md focus-visible:outline-2 focus-visible:outline-[#0D5C3A]"
                   >
                     <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">{stat.label}</p>
-                    <p className="text-3xl font-black" style={{ color: stat.color, fontFamily: 'Montserrat, sans-serif' }}>{stat.value}</p>
+                    <p className="text-3xl font-black" style={{ color: stat.color, fontFamily: 'Montserrat, sans-serif' }}>
+                      <AnimatedNumber
+                        className="admin-kpi-value"
+                        value={stat.value}
+                        prefix={'prefix' in stat ? stat.prefix : ''}
+                        suffix={'suffix' in stat ? stat.suffix : ''}
+                        decimals={'decimals' in stat ? stat.decimals : 0}
+                        duration={1100}
+                      />
+                    </p>
                     <p className="text-xs text-gray-400 mt-1">{stat.sub}</p>
                   </div>
                 ))}
@@ -4765,37 +4580,34 @@ function AdminPanel({
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 id="admin-notifications-title" className={`text-sm font-black uppercase tracking-wide ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>Notificaciones</h2>
-                    <p className={`mt-1 text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Pendientes de pedidos, taller, chat e inventario</p>
+                    <p className={`mt-1 text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Pendientes de pedidos, taller e inventario</p>
                   </div>
-                  <button type="button" onClick={() => navigateToAdminSection('chats')} className={btnOutline}>
-                    Ver chats y alertas
-                  </button>
                 </div>
-                <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                <div className="admin-stagger grid grid-cols-2 gap-3 xl:grid-cols-3">
                   {[
-                    { label: 'Solicitudes de chat', value: adminNotifications.escalations, action: () => navigateToAdminSection('chats') },
                     { label: 'Pedidos pendientes de pago', value: adminNotifications.pendingOrders, action: () => navigateToOrders('pendiente') },
                     { label: 'Citas pendientes', value: adminNotifications.pendingAppointments, action: () => navigateToAppointments('pending') },
                     { label: 'Stock crítico', value: adminNotifications.criticalProducts, action: () => navigateToInventory('all') },
-                  ].map((notification) => (
+                  ].map((notification, notificationIndex) => (
                     <button
                       key={notification.label}
                       type="button"
+                      style={{ '--i': notificationIndex + 3 } as React.CSSProperties}
                       onClick={notification.action}
-                      className={`rounded-xl border p-4 text-left transition-colors hover:border-[#0D5C3A]/40 ${darkMode ? 'border-slate-700 bg-slate-900 text-slate-100 hover:bg-slate-700' : 'border-gray-100 bg-[#F8FAF9] text-slate-900 hover:bg-white'}`}
+                      className={`admin-notification rounded-xl border p-4 text-left transition-colors hover:border-[#0D5C3A]/40 ${darkMode ? 'border-slate-700 bg-slate-900 text-slate-100 hover:bg-slate-700' : 'border-gray-100 bg-[#F8FAF9] text-slate-900 hover:bg-white'}`}
                     >
-                      <span className="block text-2xl font-black text-[#0D5C3A]">{notification.value}</span>
+                      {notification.value > 0 && <span className="admin-notification__dot" aria-hidden="true" />}
+                      <AnimatedNumber className="block text-2xl font-black text-[#0D5C3A]" value={notification.value} duration={900} />
                       <span className={`mt-1 block text-xs font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>{notification.label}</span>
                     </button>
                   ))}
                 </div>
-                {adminChatsError && <p role="alert" className="mt-3 text-sm text-red-600">{adminChatsError}</p>}
               </section>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+              <div className="admin-stagger grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div style={{ '--i': 6 } as React.CSSProperties} className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
                   <h3 className="font-black text-sm text-[#1A1A1A] mb-4 uppercase tracking-wide">Productos con stock crítico</h3>
-                  <div className="space-y-3">
+                  <div className="admin-list-stagger space-y-3">
                     {getAdminPage('dashboard-stock', criticalStockProducts).items.map((p) => (
                       <div key={p.id} className="flex items-center gap-3">
                         <div className="product-thumbnail">
@@ -4827,9 +4639,9 @@ function AdminPanel({
                   />
                 </div>
 
-                <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+                <div style={{ '--i': 7 } as React.CSSProperties} className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
                   <h3 className="font-black text-sm text-[#1A1A1A] mb-4 uppercase tracking-wide">Últimos clientes</h3>
-                  <div className="space-y-3">
+                  <div className="admin-list-stagger space-y-3">
                     {getAdminPage('dashboard-clients', clients).items.map((c) => (
                       <div key={c.id} className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-full bg-[#0D5C3A]/10 flex items-center justify-center text-[#0D5C3A] font-black text-sm flex-shrink-0">
@@ -4861,7 +4673,7 @@ function AdminPanel({
                     Ver agendamientos
                   </button>
                 </div>
-                <div className="divide-y divide-gray-100">
+                <div className="admin-list-stagger divide-y divide-gray-100">
                   {appointments
                     .filter((appointment) => appointment.status === 'pending' || appointment.status === 'in_progress')
                     .slice()
@@ -4886,81 +4698,6 @@ function AdminPanel({
             </div>
           )}
 
-          {section === 'chats' && (
-            <section className={`admin-content-card rounded-2xl border p-5 shadow-sm ${darkMode ? 'border-slate-700 bg-slate-800 text-slate-100' : 'border-gray-100 bg-white text-slate-900'}`}>
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className={`text-lg font-black ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>Conversaciones de clientes</h2>
-                  <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Mensajes guardados en MySQL · actualización automática cada 30 segundos</p>
-                </div>
-                <span className="rounded-full bg-[#0D5C3A]/10 px-3 py-1 text-xs font-bold text-[#0D5C3A]">
-                  {adminChats.length} conversaciones
-                </span>
-              </div>
-              {adminChatsError && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{adminChatsError}</p>}
-              <div className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-[minmax(16rem,0.8fr)_minmax(0,1.2fr)]">
-                <div className={`max-h-[34rem] min-w-0 overflow-y-auto rounded-xl border ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-gray-100 bg-slate-50'}`}>
-                  {adminChatsLoading && adminChats.length === 0 && <p className={`p-5 text-sm ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Cargando conversaciones…</p>}
-                  {!adminChatsLoading && adminChats.length === 0 && <p className={`p-5 text-sm ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Todavía no hay conversaciones.</p>}
-                  {adminChats.map((chat) => (
-                    <button
-                      key={chat.sessionId}
-                      type="button"
-                      onClick={() => void openAdminChat(chat)}
-                      className={`block w-full border-b p-4 text-left transition-colors ${darkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-gray-100 hover:bg-slate-100'} ${selectedAdminChat?.sessionId === chat.sessionId ? (darkMode ? 'bg-emerald-500/15' : 'bg-[#0D5C3A]/5') : ''}`}
-                    >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className={`truncate text-sm font-bold ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>{chat.contactName || (chat.userId ? 'Cliente registrado' : 'Visitante')}</span>
-                        {!!chat.escalationRequested && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700">Asesor</span>}
-                      </span>
-                      <span className={`mt-1 block truncate text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>{chat.contactEmail || chat.latestMessage || 'Sin mensajes todavía'}</span>
-                      <span className={`mt-2 block line-clamp-2 text-xs ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>{chat.latestMessage || chat.escalationRequest || 'Conversación iniciada'}</span>
-                      <span className={`mt-2 block text-[10px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                        {chat.latestMessageAt ? formatAppointmentDate(chat.latestMessageAt) : formatAppointmentDate(chat.createdAt)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className={`flex min-h-[24rem] min-w-0 flex-col overflow-hidden rounded-xl border ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-gray-100 bg-[#F8FAF9]'}`}>
-                  {!selectedAdminChat ? (
-                    <div className={`m-auto p-6 text-center text-sm ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Selecciona una conversación para ver sus mensajes.</div>
-                  ) : (
-                    <>
-                      <header className={`border-b p-4 ${darkMode ? 'border-slate-700 bg-slate-800' : 'border-gray-100 bg-white'}`}>
-                        <h3 className={`font-bold ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>{selectedAdminChat.contactName || (selectedAdminChat.userId ? 'Cliente registrado' : 'Visitante')}</h3>
-                        <p className={`break-all text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                          {[selectedAdminChat.contactEmail, selectedAdminChat.contactPhone].filter(Boolean).join(' · ') || (selectedAdminChat.userId ? 'Datos de contacto no disponibles' : 'Sin datos de contacto')}
-                        </p>
-                        {!!selectedAdminChat.escalationRequested && (
-                          <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">
-                            Solicitud de asesor: {selectedAdminChat.escalationRequest || 'El cliente solicita atención personalizada.'}
-                          </p>
-                        )}
-                      </header>
-                      <div className="flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
-                        {adminChatMessagesLoading && <p className={`text-center text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Cargando mensajes…</p>}
-                        {!adminChatMessagesLoading && adminChatMessages.length === 0 && <p className={`text-center text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Esta conversación aún no tiene mensajes.</p>}
-                        {adminChatMessages.map((chatMessage) => (
-                          <div key={chatMessage.id} className={`flex ${chatMessage.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
-                            <div className={`max-w-[90%] whitespace-pre-wrap rounded-2xl px-3.5 py-3 text-sm ${
-                              chatMessage.sender === 'user' ? 'bg-[#0D5C3A] text-white' : (darkMode ? 'bg-slate-800 text-slate-100 shadow-sm' : 'bg-white text-slate-700 shadow-sm')
-                            }`}>
-                              <p>{chatMessage.message}</p>
-                              <time className="mt-1 block text-[10px] opacity-70">
-                                {new Date(chatMessage.createdAt).toLocaleString('es-CO')}
-                              </time>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
-              </div>
-            </section>
-          )}
-
           {section === 'taller' && (
             <section className={`admin-content-card rounded-2xl border shadow-sm overflow-hidden ${darkMode ? 'border-slate-700 bg-slate-800 text-slate-100' : 'border-gray-100 bg-white text-slate-900'}`}>
               <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -4968,6 +4705,8 @@ function AdminPanel({
                   <h2 className={`text-lg font-black ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>Agendamientos de taller</h2>
                   <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>{filteredAppointments.length} citas</p>
                 </div>
+                <div className="flex flex-wrap items-center gap-3">
+                <ExportButtons label="la agenda del taller" onExcel={exportAppointmentsXlsx} onPdf={exportAppointmentsPdf} />
                 <label className={`flex items-center gap-2 text-xs font-semibold ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                   Estado
                   <select
@@ -4983,6 +4722,7 @@ function AdminPanel({
                     <option value="cancelled">Cancelada</option>
                   </select>
                 </label>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="admin-appointments-table w-full text-sm">
@@ -5040,9 +4780,12 @@ function AdminPanel({
             <div>
               <div className="flex items-center justify-between mb-5">
                 <p className="text-sm text-gray-500">{filteredProducts.length} productos registrados</p>
+                <div className="flex flex-wrap items-center gap-2">
+                <ExportButtons label="productos" onExcel={exportProductsXlsx} onPdf={exportProductsPdf} />
                 <button onClick={() => { setEditProduct(null); setNewProduct({ name:'', category:'Todo Terreno', price:'', stock:'', imgPreview:'', specs:[] }); setImagePreviewFailed(false); setShowAddProduct(true) }} className={btnPrimary}>
                   + Agregar producto
                 </button>
+                </div>
               </div>
               <input
                 className={`${inputCls} mb-4 max-w-sm`}
@@ -5249,6 +4992,10 @@ function AdminPanel({
           {/* ── INVENTARIO ── */}
           {section === 'inventario' && (
             <div>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-gray-500">{filteredInventoryProducts.length} productos en inventario</p>
+                <ExportButtons label="inventario" onExcel={exportInventoryXlsx} onPdf={exportInventoryPdf} />
+              </div>
               <input
                 className={`${inputCls} mb-4 max-w-sm`}
                 aria-label="Buscar productos del inventario"
@@ -5350,11 +5097,14 @@ function AdminPanel({
             <div>
               <div className="flex justify-between items-center mb-5">
                 <p className="text-sm text-gray-500">{offers.length} ofertas creadas</p>
+                <div className="flex flex-wrap items-center gap-2">
+                <ExportButtons label="ofertas" onExcel={exportOffersXlsx} onPdf={exportOffersPdf} />
                 <button onClick={() => {
                   setEditingOffer(null)
                   setNewOffer({ title: '', discount: '', code: '', validFrom: new Date().toLocaleDateString('sv-SE'), validUntil: '', productIds: [] })
                   setShowAddOffer(true)
                 }} className={btnPrimary}>+ Nueva oferta</button>
+                </div>
               </div>
               {showAddOffer && (
                 <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 mb-6">
@@ -5467,7 +5217,10 @@ function AdminPanel({
             <div>
               <div className="flex justify-between items-center mb-5">
                 <p className="text-sm text-gray-500">{filteredUsers.length} usuarios del sistema</p>
-                <button onClick={() => setShowAddUser(true)} className={btnPrimary}>+ Crear administrador</button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <ExportButtons label="usuarios" onExcel={exportUsersXlsx} onPdf={exportUsersPdf} />
+                  <button onClick={() => setShowAddUser(true)} className={btnPrimary}>+ Crear administrador</button>
+                </div>
               </div>
               <input
                 className={`${inputCls} mb-4 max-w-sm`}
@@ -5560,6 +5313,7 @@ function AdminPanel({
                   <option value="all">Todos los clientes</option>
                   <option value="active">Clientes activos</option>
                 </select>
+                <ExportButtons className="ml-auto" label="clientes" onExcel={exportClientsXlsx} onPdf={exportClientsPdf} />
                 <p className="text-sm text-gray-500">{filteredClients.length} clientes</p>
                 <button onClick={() => setShowAddClient((visible) => !visible)} className={btnPrimary}>+ Registrar cliente</button>
               </div>
@@ -5678,21 +5432,7 @@ function AdminPanel({
                   <option value="all">Todas las ventas</option>
                   <option value="delivered">Ventas entregadas</option>
                 </select>
-                <button onClick={exportSalesPdf} className="flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg border border-gray-200 text-black hover:bg-gray-50 transition-colors">📄 PDF</button>
-                <button onClick={exportSalesXlsx} className="flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg border border-gray-200 text-black hover:bg-gray-50 transition-colors">📊 Excel (.xlsx)</button>
-                <span className="ml-2 text-xs font-bold text-gray-500 uppercase tracking-wider">Clientes:</span>
-                <button
-                  onClick={exportClientPdf}
-                  className="flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg border border-gray-200 text-black hover:bg-gray-50 transition-colors"
-                >
-                  📄 PDF
-                </button>
-                <button
-                  onClick={exportClientXlsx}
-                  className="flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg border border-gray-200 text-black hover:bg-gray-50 transition-colors"
-                >
-                  📊 Excel (.xlsx)
-                </button>
+                <ExportButtons className="ml-auto" label="reportes de ventas" onExcel={exportReportsXlsx} onPdf={exportReportsPdf} />
               </div>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
@@ -5829,8 +5569,7 @@ function AdminPanel({
                 </label>
               </div>
               <div className="flex justify-end gap-2 mb-4">
-                <button onClick={exportOrdersPdf} className="px-3 py-2 rounded-lg border border-gray-200 text-black text-xs font-bold hover:bg-gray-50">📄 PDF pedidos</button>
-                <button onClick={exportOrdersXlsx} className="px-3 py-2 rounded-lg border border-gray-200 text-black text-xs font-bold hover:bg-gray-50">📊 Excel pedidos</button>
+                <ExportButtons label="pedidos" onExcel={exportOrdersXlsx} onPdf={exportOrdersPdf} />
               </div>
               {/* Edit order modal */}
               {editingOrder && editOrderDraft && (
@@ -6132,7 +5871,6 @@ export default function App() {
   const [adminLoginOpen, setAdminLoginOpen] = useState(false)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [authModalOpen, setAuthModalOpen] = useState(false)
-  const [passwordResetToken, setPasswordResetToken] = useState('')
   const [ordersModalOpen, setOrdersModalOpen] = useState(false)
   const [checkoutAfterAuth, setCheckoutAfterAuth] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
@@ -6145,6 +5883,36 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement>(null)
   const headerRef = useRef<HTMLElement>(null)
   const carouselTimelineRef = useRef<gsap.core.Timeline | null>(null)
+  const [showBackToTop, setShowBackToTop] = useState(false)
+
+  useScrollReveal(appShellRef, !prefersReducedMotion)
+
+  // Header compacto + barra de progreso + botón "volver arriba".
+  useEffect(() => {
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const header = headerRef.current
+      const scrollY = window.scrollY
+      const max = document.documentElement.scrollHeight - window.innerHeight
+      if (header) {
+        header.classList.toggle('is-scrolled', scrollY > 12)
+        header.style.setProperty('--scroll-progress', String(max > 0 ? Math.min(1, scrollY / max) : 0))
+      }
+      setShowBackToTop(scrollY > window.innerHeight * 0.9)
+    }
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update)
+    }
+    update()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [])
   const carouselPlaybackRef = useRef({ heroVisible: false, documentVisible: true })
   const transitionTimeoutRef = useRef<number | null>(null)
   const cartToastTimeoutRef = useRef<number | null>(null)
@@ -6153,16 +5921,6 @@ export default function App() {
   const cartSyncQueueRef = useRef<Promise<void>>(Promise.resolve())
 
   const heroImages = prefersReducedMotion ? CONFIG.imagenes.slice(0, 1) : CONFIG.imagenes
-
-  useEffect(() => {
-    const url = new URL(window.location.href)
-    const token = new URLSearchParams(url.hash.slice(1)).get('resetToken')
-    if (!token) return
-    url.hash = ''
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
-    setPasswordResetToken(token)
-    setAuthModalOpen(true)
-  }, [])
 
   useGSAP((_, contextSafe) => {
     const root = appShellRef.current
@@ -6181,7 +5939,6 @@ export default function App() {
     const description = root.querySelector<HTMLElement>('.store-hero__description')
     const cta = root.querySelector<HTMLElement>('.store-hero__cta')
     const header = root.querySelector('#store-header')
-    const chatAction = root.querySelector('.bike-chat-widget__action')
 
     if (
       !hero || !background || !slides.length || slideImages.length !== slides.length ||
@@ -6324,7 +6081,8 @@ export default function App() {
       ScrollTrigger.refresh()
 
       const mobileFactor = window.matchMedia(`(max-width: ${CONFIG.entrada.breakpointMovil}px)`).matches ? 0.5 : 1
-      const intro = gsap.timeline()
+      // Si hay splash de entrada, el hero arranca justo cuando se abre el telón.
+      const intro = gsap.timeline({ delay: SHOW_INTRO_SPLASH ? (SPLASH_EXIT_MS - 150) / 1000 : 0 })
       intro
         .fromTo(background,
           { scale: CONFIG.entrada.zoomFondo.desde },
@@ -6375,14 +6133,6 @@ export default function App() {
           { autoAlpha: 0, y: CONFIG.entrada.encabezado.y },
           { autoAlpha: 1, y: 0, duration: CONFIG.entrada.encabezado.duracion },
           0,
-        )
-      }
-      if (chatAction) {
-        intro.fromTo(
-          chatAction,
-          { autoAlpha: 0, y: CONFIG.entrada.chat.y },
-          { autoAlpha: 1, y: 0, duration: CONFIG.entrada.chat.duracion },
-          2.85,
         )
       }
 
@@ -6979,6 +6729,7 @@ export default function App() {
 
   return (
     <div ref={appShellRef} className="app-shell min-h-screen dark:text-gray-100 transition-colors duration-200">
+      <IntroSplash />
       {cartToast && (
         <div role="status" aria-live="polite" className="fixed right-4 top-4 z-[220] flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-2xl bg-[#0D5C3A] px-4 py-3 text-sm font-bold text-white shadow-2xl motion-safe:animate-[pulse_0.35s_ease-out_1]">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/20" aria-hidden="true">✓</span>
@@ -6992,6 +6743,7 @@ export default function App() {
         id="store-header"
         className="sticky top-0 z-30 bg-white border-b border-gray-100 shadow-sm"
       >
+        <span className="store-scroll-progress" aria-hidden="true" />
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16 lg:h-20">
             <button
@@ -7010,7 +6762,7 @@ export default function App() {
                   aria-expanded={activeNavMenu === link.label}
                   aria-controls={activeNavMenu === link.label ? 'store-mega-menu' : undefined}
                   onClick={() => setActiveNavMenu((current) => current === link.label ? null : link.label)}
-                  className={`inline-flex items-center gap-1.5 text-sm font-medium transition-colors tracking-wide ${
+                  className={`store-nav-link inline-flex items-center gap-1.5 text-sm font-medium transition-colors tracking-wide ${
                     activeNavMenu === link.label ? 'text-[#0D5C3A]' : 'text-gray-700 hover:text-[#0D5C3A]'
                   }`}
                 >
@@ -7122,14 +6874,22 @@ export default function App() {
               {/* Dark mode toggle */}
               <button
                 onClick={() => setDarkMode(d => !d)}
+                aria-label={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
                 className="site-header-theme flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
                 title={darkMode ? 'Modo claro' : 'Modo oscuro'}
               >
-                {darkMode ? (
-                  <svg className="w-5 h-5 text-yellow-400" fill="currentColor" viewBox="0 0 24 24"><path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364-6.364-.707.707M6.343 17.657l-.707.707m12.728 0-.707-.707M6.343 6.343l-.707-.707M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg>
-                ) : (
-                  <svg className="w-5 h-5 text-gray-700" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                )}
+                <svg
+                  aria-hidden="true"
+                  className={`h-5 w-5 ${darkMode ? 'text-yellow-400' : 'text-gray-700'}`}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  {darkMode
+                    ? <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></>
+                    : <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" />}
+                </svg>
               </button>
 
               {/* Wishlist */}
@@ -7148,7 +6908,7 @@ export default function App() {
                   <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
                 </svg>
                 {wishlist.length > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 bg-[#0D5C3A] text-white text-[10px] rounded-full w-4 h-4 flex items-center justify-center font-bold">
+                  <span key={wishlist.length} className="store-badge-pop absolute -top-0.5 -right-0.5 bg-[#0D5C3A] text-white text-[10px] rounded-full w-4 h-4 flex items-center justify-center font-bold">
                     {wishlist.length}
                   </span>
                 )}
@@ -7164,7 +6924,7 @@ export default function App() {
                   <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 0 0-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.924-7.138a60.114 60.114 0 0 0-16.536-1.84M7.5 14.25 5.106 5.272M6 20.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm12.75 0a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z" />
                 </svg>
                 {cartCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 bg-[#0D5C3A] text-white text-[10px] rounded-full w-4 h-4 flex items-center justify-center font-bold animate-bounce">
+                  <span key={cartCount} className="store-badge-pop absolute -top-0.5 -right-0.5 bg-[#0D5C3A] text-white text-[10px] rounded-full w-4 h-4 flex items-center justify-center font-bold">
                     {cartCount}
                   </span>
                 )}
@@ -7250,7 +7010,7 @@ export default function App() {
 
         {/* Mobile Menu */}
         {menuOpen && (
-          <div className="lg:hidden border-t border-gray-100 bg-white px-4 py-4 flex flex-col gap-2">
+          <div className="store-mobile-menu lg:hidden border-t border-gray-100 bg-white px-4 py-4 flex flex-col gap-2">
             {NAV_LINKS.map((link) => (
               <button
                 key={link.label}
@@ -7317,6 +7077,7 @@ export default function App() {
         <div className="store-hero__content max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl">
             <span className="store-hero__eyebrow mb-5 inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold uppercase tracking-[0.18em]">
+              <span className="store-hero__pulse" aria-hidden="true" />
               DISEÑADAS PARA IR MÁS LEJOS
             </span>
             <h1
@@ -7340,7 +7101,7 @@ export default function App() {
                   setActiveCategory('Todas')
                   scrollTo('productos')
                 }}
-                className="store-hero__cta min-h-12 font-bold px-8 sm:px-10 py-4 rounded-full text-sm tracking-widest uppercase"
+                className="store-hero__cta brand-shine min-h-12 font-bold px-8 sm:px-10 py-4 rounded-full text-sm tracking-widest uppercase"
                 style={{ backgroundColor: CONFIG.colores.acento }}
               >
                 VER BICICLETAS
@@ -7351,15 +7112,18 @@ export default function App() {
 
         {/* Stats strip */}
         <div className="store-hero__stats relative border-t border-white/10">
+          <button type="button" className="store-hero__scroll" onClick={() => scrollTo('productos')} aria-label="Ir al catálogo">
+            <span />
+          </button>
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-2 lg:grid-cols-4 gap-6">
             {[
-              { label: 'Modelos disponibles', value: '200+' },
-              { label: 'Clientes satisfechos', value: '12.000+' },
-              { label: 'Años de experiencia', value: '15' },
-              { label: 'Servicios al año', value: '5.000+' },
+              { label: 'Modelos disponibles', value: 200, suffix: '+' },
+              { label: 'Clientes satisfechos', value: 12000, suffix: '+' },
+              { label: 'Años de experiencia', value: 15, suffix: '' },
+              { label: 'Servicios al año', value: 5000, suffix: '+' },
             ].map((s) => (
               <div key={s.label} className="store-hero__stat text-center">
-                <div className="store-hero__stat-value text-2xl lg:text-3xl font-black" style={{ fontFamily: 'Montserrat, sans-serif' }}>{s.value}</div>
+                <AnimatedNumber value={s.value} suffix={s.suffix} duration={1800} className="store-hero__stat-value block text-2xl lg:text-3xl font-black" style={{ fontFamily: 'Montserrat, sans-serif' }} />
                 <div className="store-hero__stat-label text-xs mt-1 tracking-wide">{s.label}</div>
               </div>
             ))}
@@ -7371,8 +7135,8 @@ export default function App() {
       <section id="productos" ref={catalogRef} className="catalog-section py-12 sm:py-20 lg:py-28" style={CATALOG_STYLE}>
         <div className="catalog-section__content max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-end justify-between gap-4 mb-8">
-            <div>
-              <span className="text-[#0D5C3A] text-xs font-bold tracking-[0.2em] uppercase block mb-2">Selección Editorial</span>
+            <div data-reveal="left">
+              <span className="section-eyebrow text-[#0D5C3A] text-xs font-bold tracking-[0.2em] uppercase block mb-2">Selección Editorial</span>
               <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>
                 Bicicletas Destacadas
               </h2>
@@ -7569,8 +7333,8 @@ export default function App() {
       {/* ─── PARTS & COMPONENTS ─────────────────────────────────────────── */}
       <section id="repuestos" className="py-12 sm:py-20 lg:py-28 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="max-w-2xl mb-12">
-            <span className="text-[#0D5C3A] text-xs font-bold tracking-[0.2em] uppercase block mb-3">Todo para tu bicicleta</span>
+          <div className="max-w-2xl mb-12" data-reveal="left">
+            <span className="section-eyebrow text-[#0D5C3A] text-xs font-bold tracking-[0.2em] uppercase block mb-3">Todo para tu bicicleta</span>
             <h2 className="text-4xl lg:text-5xl font-black text-[#1A1A1A] mb-4" style={{ fontFamily: 'Montserrat, sans-serif' }}>
               Repuestos y Partes
             </h2>
@@ -7580,9 +7344,11 @@ export default function App() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {PART_CATEGORIES.map((part) => (
+            {PART_CATEGORIES.map((part, partIndex) => (
               <button
                 key={part.title}
+                data-reveal
+                style={{ '--reveal-i': partIndex % 3 } as React.CSSProperties}
                 onClick={() => setSelectedPartCategory(part)}
                 className="catalog-card parts-category-card group text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0D5C3A] focus-visible:outline-offset-2"
               >
@@ -7615,46 +7381,39 @@ export default function App() {
             ))}
           </div>
 
-          <div className="mt-10 rounded-2xl bg-[#0D5C3A] px-6 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h3 className="text-white font-black text-lg" style={{ fontFamily: 'Montserrat, sans-serif' }}>
-                ¿No sabes cuál repuesto necesitas?
-              </h3>
-              <p className="text-green-100 text-sm mt-1">Nuestro equipo revisa la compatibilidad antes de tu compra.</p>
-            </div>
-            <button
-              onClick={() => runPrimaryTransition('Conectando con un asesor…', () => window.dispatchEvent(new Event(OPEN_CHAT_EVENT)))}
-              className="bg-white text-[#0D5C3A] font-black px-6 py-3 rounded-full hover:bg-gray-100 transition-colors text-sm whitespace-nowrap"
-            >
-              Solicitar asesoría
-            </button>
-          </div>
         </div>
       </section>
 
       {/* ─── SERVICES ────────────────────────────────────────────────────── */}
       <section id="servicios" className="service-section py-20 lg:py-28 bg-[#1A1A1A] text-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-14">
-            <span className="service-section__accent text-[#1A8A5A] text-xs font-bold tracking-[0.2em] uppercase block mb-3">Nuestro Taller</span>
+          <div className="text-center mb-14" data-reveal>
+            <span className="section-eyebrow service-section__accent text-[#1A8A5A] text-xs font-bold tracking-[0.2em] uppercase block mb-3">Nuestro Taller</span>
             <h2 className="text-4xl lg:text-5xl font-black" style={{ fontFamily: 'Montserrat, sans-serif' }}>
               Servicios de Taller<br className="hidden lg:block" /> y Mantenimiento
             </h2>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {SERVICES.map((s) => (
+            {SERVICES.map((s, serviceIndex) => (
               <button
                 key={s.title}
+                data-reveal
+                style={{ '--reveal-i': serviceIndex } as React.CSSProperties}
+                onMouseMove={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  event.currentTarget.style.setProperty('--mx', `${event.clientX - rect.left}px`)
+                  event.currentTarget.style.setProperty('--my', `${event.clientY - rect.top}px`)
+                }}
                 onClick={() => runPrimaryTransition('Abriendo agenda de servicio…', () => setSelectedService(s))}
-                className="bg-white/5 border border-white/10 rounded-2xl p-7 hover:border-[#0D5C3A] hover:bg-[#0D5C3A]/10 transition-all duration-300 group text-left"
+                className="service-card bg-white/5 border border-white/10 rounded-2xl p-7 hover:border-[#0D5C3A] hover:bg-[#0D5C3A]/10 transition-all duration-300 group text-left"
               >
-                <div className="service-section__accent mb-5 group-hover:text-white transition-colors">{s.icon}</div>
+                <div className="service-section__accent mb-5 group-hover:text-white transition-colors"><span className="service-card__icon">{s.icon}</span></div>
                 <h3 className="service-section__title font-black text-lg mb-2" style={{ fontFamily: 'Montserrat, sans-serif' }}>{s.title}</h3>
                 <p className="service-section__description text-gray-400 text-sm leading-relaxed mb-4">{s.desc}</p>
                 <span className="service-section__accent font-black text-lg">{s.price}</span>
                 {s.title !== 'Envío Express' && (
-                  <div className="service-section__accent mt-4 flex items-center gap-1.5 text-xs font-semibold">
+                  <div className="service-card__cta service-section__accent mt-4 flex items-center gap-1.5 text-xs font-semibold">
                     Agendar cita
                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                       <path d="M5 12h14M12 5l7 7-7 7" />
@@ -7665,14 +7424,14 @@ export default function App() {
             ))}
           </div>
 
-          <div className="mt-12 bg-[#0D5C3A] rounded-2xl p-8 flex flex-col md:flex-row items-center justify-between gap-6">
+          <div data-reveal="zoom" className="service-banner mt-12 bg-[#0D5C3A] rounded-2xl p-8 flex flex-col md:flex-row items-center justify-between gap-6">
             <div>
               <h3 className="font-black text-2xl mb-1" style={{ fontFamily: 'Montserrat, sans-serif' }}>¿Tu bici necesita atención?</h3>
               <p className="text-green-200 text-sm">Agenda tu cita en minutos. Atención de lunes a sábado.</p>
             </div>
             <button
               onClick={() => runPrimaryTransition('Preparando tu agenda…', () => setSelectedService(SERVICES[0]))}
-              className="bg-white text-[#0D5C3A] font-black px-8 py-3.5 rounded-full hover:bg-gray-100 transition-colors text-sm tracking-wide uppercase whitespace-nowrap"
+              className="brand-shine bg-white text-[#0D5C3A] font-black px-8 py-3.5 rounded-full hover:bg-gray-100 hover:-translate-y-0.5 transition-all text-sm tracking-wide uppercase whitespace-nowrap"
             >
               Agendar Servicio
             </button>
@@ -7683,7 +7442,7 @@ export default function App() {
       <footer className="site-footer bg-[#1A1A1A] text-gray-400 pt-16 pb-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-10 mb-14">
-            <div className="col-span-2 md:col-span-1">
+            <div className="col-span-2 md:col-span-1" data-reveal>
               <div className="mb-3"><BSLogo size={64} dark withBackground={false} /></div>
               <p className="text-sm leading-relaxed text-gray-500">Tu tienda de bicicletas de confianza. Equipos de alto rendimiento para cada tipo de ruta.</p>
             </div>
@@ -7691,10 +7450,8 @@ export default function App() {
             {[
               { title: 'Explorar', links: ['Bicicletas de Ruta', 'Bicicletas de Montaña', 'Urbanas', 'Accesorios'] },
               { title: 'Servicios', links: ['Mantenimiento', 'Ensamble', 'Reparaciones', 'Asesoría', 'Envíos'] },
-              { title: 'Soporte', links: ['Centro de Ayuda', 'Devoluciones', 'Garantía', 'Contacto', 'Tiendas'] },
-              { title: 'Empresa', links: ['Nosotros', 'Trabaja con nosotros', 'Blog', 'Prensa'] },
-            ].map((col) => (
-              <div key={col.title}>
+            ].map((col, colIndex) => (
+              <div key={col.title} data-reveal style={{ '--reveal-i': colIndex + 1 } as React.CSSProperties}>
                 <h4 className="text-white font-black text-sm mb-4 tracking-wide" style={{ fontFamily: 'Montserrat, sans-serif' }}>{col.title}</h4>
                 <ul className="space-y-2.5">
                   {col.links.map((l) => (
@@ -7732,6 +7489,16 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      <button
+        type="button"
+        aria-label="Volver arriba"
+        tabIndex={showBackToTop ? 0 : -1}
+        onClick={() => window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' })}
+        className={`back-to-top ${showBackToTop ? 'is-visible' : ''}`}
+      >
+        <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+      </button>
 
       {/* ─── MODALS & DRAWERS ────────────────────────────────────────────── */}
       <WishlistDrawer
@@ -7783,8 +7550,6 @@ export default function App() {
           }}
           onLogin={handleAuthSuccess}
           onOpenLegal={setLegalModal}
-          resetToken={passwordResetToken || undefined}
-          onPasswordResetComplete={() => setPasswordResetToken('')}
         />
       )}
       {ordersModalOpen && currentUser && <MyOrdersModal onClose={() => setOrdersModalOpen(false)} />}
@@ -7821,7 +7586,6 @@ export default function App() {
       {legalModal === 'terminos' && <TerminosModal onClose={() => setLegalModal(null)} />}
       {legalModal === 'privacidad' && <PrivacidadModal onClose={() => setLegalModal(null)} />}
       {legalModal === 'cookies' && <CookiesModal onClose={() => setLegalModal(null)} />}
-      {!adminOpen && !adminLoginOpen && <FloatingChatWidget user={currentUser} />}
       {pageTransition && (
         <div className="store-transition-screen fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/25 p-4 backdrop-blur-[2px]" role="status" aria-live="polite">
           <div className="store-transition-screen__card flex min-w-64 flex-col items-center rounded-2xl border px-8 py-7 text-center shadow-2xl">

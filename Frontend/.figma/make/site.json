@@ -1,5 +1,10 @@
 {
+  "title": "BIKESTORE",
+  "language": "es",
   "description": "Discover high-performance bikes and essential services at BICICENTER BIKESTORE, your go-to e-commerce platform for cycling enthusiasts in Spanish.",
+  "icons": {
+    "icon": "/favicon.png"
+  },
   "robots": {
     "index": false
   },

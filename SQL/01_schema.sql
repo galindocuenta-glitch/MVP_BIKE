@@ -1,12 +1,15 @@
 -- Esquema completo de BS Bike Store (instalación nueva).
 -- Orden de ejecución:  1) 01_schema.sql   2) 02_seed.sql   3) pnpm run admin:create (en Backend/)
--- Orden de tablas: users, password_reset_tokens, offers, products, orders, order_items, invoices,
---                  service_appointments, chat_sessions, chat_messages.
+-- Orden de tablas: users, offers, products, orders, order_items, invoices, service_appointments.
 CREATE DATABASE IF NOT EXISTS bs_bike_store
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_0900_ai_ci;
 
 USE bs_bike_store;
+
+DROP TABLE IF EXISTS chat_messages;
+DROP TABLE IF EXISTS chat_sessions;
+DROP TABLE IF EXISTS password_reset_tokens;
 
 CREATE TABLE IF NOT EXISTS users (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -63,18 +66,6 @@ SET @drop_auth_version_sql = IF(
 PREPARE drop_auth_version_stmt FROM @drop_auth_version_sql;
 EXECUTE drop_auth_version_stmt;
 DEALLOCATE PREPARE drop_auth_version_stmt;
-
-CREATE TABLE IF NOT EXISTS password_reset_tokens (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  user_id BIGINT UNSIGNED NOT NULL,
-  token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-  expires_at DATETIME NOT NULL,
-  used_at DATETIME NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT fk_password_reset_tokens_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-  UNIQUE KEY uq_password_reset_tokens_hash (token_hash),
-  INDEX idx_password_reset_tokens_user_state (user_id, used_at, expires_at)
-) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS offers (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -178,30 +169,4 @@ CREATE TABLE IF NOT EXISTS service_appointments (
   INDEX idx_service_appointments_user_schedule (user_id, scheduled_at),
   INDEX idx_service_appointments_schedule (scheduled_at, status),
   INDEX idx_service_appointments_status (status, scheduled_at)
-) ENGINE=InnoDB;
-
-CREATE TABLE IF NOT EXISTS chat_sessions (
-  session_id CHAR(36) NOT NULL PRIMARY KEY,
-  user_id BIGINT UNSIGNED NULL,
-  escalation_requested BOOLEAN NOT NULL DEFAULT FALSE,
-  contact_name VARCHAR(120) NULL,
-  contact_email VARCHAR(190) NULL,
-  contact_phone VARCHAR(15) NULL,
-  escalation_request VARCHAR(1000) NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT fk_chat_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
-  UNIQUE KEY uq_chat_sessions_user_id (user_id),
-  INDEX idx_chat_sessions_user_updated (user_id, updated_at),
-  INDEX idx_chat_sessions_escalation (escalation_requested, created_at)
-) ENGINE=InnoDB;
-
-CREATE TABLE IF NOT EXISTS chat_messages (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  session_id CHAR(36) NOT NULL,
-  sender ENUM('user', 'assistant') NOT NULL,
-  message TEXT NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT fk_chat_messages_session FOREIGN KEY (session_id) REFERENCES chat_sessions(session_id) ON DELETE CASCADE,
-  INDEX idx_chat_messages_session_order (session_id, id)
 ) ENGINE=InnoDB;

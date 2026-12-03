@@ -1,12 +1,10 @@
 import { Router, type NextFunction, type Request, type Response } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import bcrypt from 'bcryptjs'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise'
 import { z } from 'zod'
 import { createToken, optionalAuth, requireAdmin, requireAuth, type AuthUser } from './auth.js'
 import { pool } from './db.js'
-import { isPasswordResetEmailConfigured, sendPasswordResetEmail } from './password-reset-mail.js'
 
 export const router = Router()
 
@@ -27,19 +25,6 @@ const registerSchema = z.object({
   phone: z.string().regex(/^\d{10}$/, 'El teléfono debe tener 10 dígitos numéricos.'),
   password: z.string().min(8, 'La contraseña debe tener mínimo 8 caracteres.').max(72, 'La contraseña no puede superar 72 caracteres.'),
   termsAccepted: z.literal(true, { error: 'Debes aceptar los términos y la política de privacidad.' }),
-})
-
-const passwordResetRequestSchema = z.object({
-  email: z.string().trim().email().max(190),
-})
-
-const passwordResetSchema = z.object({
-  token: z.string().regex(/^[a-f0-9]{64}$/i),
-  password: z.string()
-    .min(12, 'La contraseña debe tener al menos 12 caracteres.')
-    .max(72, 'La contraseña no puede superar 72 caracteres.')
-    .regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/, 'Usa mayúsculas, minúsculas, un número y un símbolo.')
-    .refine((value) => Buffer.byteLength(value, 'utf8') <= 72, 'La contraseña supera el tamaño máximo permitido.'),
 })
 
 const productSpecsSchema = z.preprocess((value) => {
@@ -164,11 +149,7 @@ const cartSyncSchema = z.object({
 })
 
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false })
-const forgotPasswordLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false })
-const resetPasswordLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false })
 const appointmentLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false })
-const chatLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: 'draft-7', legacyHeaders: false })
-const chatSessionIdSchema = z.string().uuid()
 const sessionCookieOptions = {
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
@@ -186,276 +167,10 @@ router.get('/health', asyncRoute(async (_req, res) => {
   res.json({ status: 'ok', database: 'connected' })
 }))
 
-const chatOwnershipError = () => new HttpError(403, 'No tienes acceso a esta conversación.')
-
-async function ensureGuestChatSession(
-  connection: Awaited<ReturnType<typeof pool.getConnection>>,
-  sessionId: string,
-): Promise<void> {
-  const [sessions] = await connection.execute<(RowDataPacket & { userId: number | null })[]>(
-    'SELECT user_id AS userId FROM chat_sessions WHERE session_id = ? FOR UPDATE',
-    [sessionId],
-  )
-  const session = sessions[0]
-  if (!session) {
-    await connection.execute(
-      'INSERT INTO chat_sessions (session_id, user_id) VALUES (?, ?)',
-      [sessionId, null],
-    )
-    return
-  }
-  if (session.userId !== null) throw chatOwnershipError()
-}
-
-/** Returns the single chat session that belongs to an authenticated user. */
-async function getOrCreateUserChatSession(
-  connection: Awaited<ReturnType<typeof pool.getConnection>>,
-  userId: number,
-): Promise<string> {
-  const [sessions] = await connection.execute<(RowDataPacket & { sessionId: string })[]>(
-    'SELECT session_id AS sessionId FROM chat_sessions WHERE user_id = ? LIMIT 1 FOR UPDATE',
-    [userId],
-  )
-  if (sessions[0]) return sessions[0].sessionId
-
-  const sessionId = randomUUID()
-  await connection.execute(
-    'INSERT INTO chat_sessions (session_id, user_id) VALUES (?, ?)',
-    [sessionId, userId],
-  )
-  return sessionId
-}
-
-/**
- * Authenticated requests never trust the browser-provided session id: they
- * always resolve to the canonical session owned by the current account.
- */
-async function resolveChatSession(
-  connection: Awaited<ReturnType<typeof pool.getConnection>>,
-  requestedSessionId: string,
-  userId: number | null,
-): Promise<string> {
-  if (userId !== null) return getOrCreateUserChatSession(connection, userId)
-  await ensureGuestChatSession(connection, requestedSessionId)
-  return requestedSessionId
-}
-
-async function getChatReply(
-  connection: Awaited<ReturnType<typeof pool.getConnection>>,
-  message: string,
-  userId: number | null,
-): Promise<{ message: string; offerEscalation: boolean }> {
-  const query = message.toLocaleLowerCase('es-CO')
-  if (/ver bicicletas|bicicletas disponibles|cat[aá]logo/.test(query)) {
-    const [products] = await connection.execute<(RowDataPacket & { name: string; price: number; category: string })[]>(
-      'SELECT name, price, category FROM products WHERE active = 1 ORDER BY sold_count DESC, name LIMIT 8',
-    )
-    if (!products.length) return { message: 'Por ahora no hay bicicletas disponibles en el catálogo.', offerEscalation: false }
-    const catalog = products.map((product) =>
-      `• ${product.name} (${product.category}): $${Number(product.price).toLocaleString('es-CO')} COP`
-    ).join('\n')
-    return { message: `Estas son algunas bicicletas disponibles:\n${catalog}\n\nPuedes ver el catálogo completo en la tienda.`, offerEscalation: false }
-  }
-  if (/agendar taller|cita de taller|servicio de taller/.test(query)) {
-    return { message: 'Para reservar una revisión, abre “Servicios de taller” en la tienda, elige el servicio y completa el formulario con la fecha que prefieras.', offerEscalation: false }
-  }
-  if (/precio|precios|cu[aá]nto|cuesta|bicicleta|bici/.test(query) && /precio|precios|cu[aá]nto|cuesta/.test(query)) {
-    const [products] = await connection.execute<(RowDataPacket & { name: string; price: number; category: string })[]>(
-      'SELECT name, price, category FROM products WHERE active = 1 ORDER BY sold_count DESC, name LIMIT 8',
-    )
-    if (!products.length) return { message: 'Por ahora no hay bicicletas disponibles en el catálogo. ¿Quieres que te comunique con un asesor?', offerEscalation: true }
-    const catalog = products.map((product) =>
-      `• ${product.name} (${product.category}): $${Number(product.price).toLocaleString('es-CO')} COP`
-    ).join('\n')
-    return { message: `Estos son algunos productos disponibles y sus precios actuales:\n${catalog}\n\n¿Buscas una bicicleta específica?`, offerEscalation: true }
-  }
-  if (/pedido|compra|env[ií]o|estado/.test(query)) {
-    if (userId === null) {
-      return { message: 'Para consultar tus pedidos, inicia sesión y abre “Mis pedidos” desde el menú de tu cuenta. Así protegemos la información de tus compras.', offerEscalation: true }
-    }
-    const [orders] = await connection.execute<(RowDataPacket & { id: number; status: string; createdAt: string })[]>(
-      "SELECT id, status, created_at AS createdAt FROM orders WHERE user_id = ? AND status <> 'cart' ORDER BY created_at DESC LIMIT 5",
-      [userId],
-    )
-    if (!orders.length) return { message: 'No encuentro pedidos asociados a tu cuenta todavía. Si necesitas ayuda, puedo avisar a un asesor.', offerEscalation: true }
-    const labels: Record<string, string> = {
-      pending: 'Pendiente', paid: 'Confirmado · en preparación',
-      fulfilled: 'Entregado', cancelled: 'Cancelado',
-    }
-    const summary = orders.map((order) =>
-      `• Pedido #${order.id}: ${labels[order.status] ?? order.status} · ${new Date(order.createdAt).toLocaleDateString('es-CO')}`
-    ).join('\n')
-    return { message: `Estos son tus pedidos recientes:\n${summary}`, offerEscalation: false }
-  }
-  if (/taller|mantenimiento|reparaci[oó]n|ensamble|cita|agend/.test(query)) {
-    return {
-      message: 'En el taller ofrecemos mantenimiento general, ensamble personalizado y reparación. Puedes ver los servicios y solicitar una cita en la sección “Taller y Servicios”.',
-      offerEscalation: true,
-    }
-  }
-  if (/repuesto|repuestos|parte|llanta|c[aá]mara|freno|transmisi[oó]n/.test(query)) {
-    return {
-      message: 'Tenemos repuestos y partes para bicicletas; la compatibilidad depende del modelo y sus componentes. Cuéntame qué bicicleta tienes y qué pieza buscas, o puedo avisar a un asesor.',
-      offerEscalation: true,
-    }
-  }
-  if (/pago|pagos|efecty|baloto|superpagos|tienda/.test(query)) {
-    return {
-      message: 'Actualmente puedes realizar el pago en efectivo mediante Efecty, Baloto, Superpagos o en tienda. El pedido queda confirmado y el pago pendiente hasta recibirlo.',
-      offerEscalation: true,
-    }
-  }
-  if (/hola|buenos d[ií]as|buenas tardes|buenas noches/.test(query)) {
-    return { message: '¡Hola! Soy el asistente de Bike Store. Puedo ayudarte con bicicletas y precios, pedidos, repuestos, pagos o citas de taller. ¿Qué necesitas?', offerEscalation: false }
-  }
-  return {
-    message: 'Puedo orientarte sobre bicicletas y precios, pedidos, repuestos, pagos y servicios de taller. Si prefieres atención personalizada, puedo enviar tu solicitud a un asesor.',
-    offerEscalation: true,
-  }
-}
-
-const chatMessageSchema = z.object({
-  sessionId: chatSessionIdSchema,
-  message: z.string().trim().min(1).max(2000),
-})
-
-router.post('/chat/session', chatLimiter, optionalAuth, asyncRoute(async (req, res) => {
-  if (!req.user) throw new HttpError(401, 'Debes iniciar sesión para acceder a tu conversación.')
-  const connection = await pool.getConnection()
-  try {
-    await connection.beginTransaction()
-    const sessionId = await getOrCreateUserChatSession(connection, req.user.id)
-    await connection.commit()
-    res.json({ sessionId })
-  } catch (error) {
-    await connection.rollback()
-    throw error
-  } finally {
-    connection.release()
-  }
-}))
-
-router.post(['/chat', '/chat/message'], chatLimiter, optionalAuth, asyncRoute(async (req, res) => {
-  const input = chatMessageSchema.parse(req.body)
-  const connection = await pool.getConnection()
-  try {
-    await connection.beginTransaction()
-    const sessionId = await resolveChatSession(connection, input.sessionId, req.user?.id ?? null)
-    const [userResult] = await connection.execute<ResultSetHeader>(
-      'INSERT INTO chat_messages (session_id, sender, message) VALUES (?, ?, ?)',
-      [sessionId, 'user', input.message],
-    )
-    const reply = await getChatReply(connection, input.message, req.user?.id ?? null)
-    const [assistantResult] = await connection.execute<ResultSetHeader>(
-      'INSERT INTO chat_messages (session_id, sender, message) VALUES (?, ?, ?)',
-      [sessionId, 'assistant', reply.message],
-    )
-    await connection.commit()
-    res.status(201).json({
-      sessionId,
-      userMessage: { id: userResult.insertId, sender: 'user', message: input.message, createdAt: new Date().toISOString() },
-      assistantMessage: { id: assistantResult.insertId, sender: 'assistant', message: reply.message, createdAt: new Date().toISOString() },
-      offerEscalation: reply.offerEscalation,
-    })
-  } catch (error) {
-    try {
-      await connection.rollback()
-    } catch (rollbackError) {
-      console.error('No fue posible revertir la transacción del chat.', rollbackError)
-    }
-    throw error
-  } finally {
-    connection.release()
-  }
-}))
-
-router.get('/chat/history/:sessionId', chatLimiter, optionalAuth, asyncRoute(async (req, res) => {
-  const requestedSessionId = chatSessionIdSchema.parse(req.params.sessionId)
-  let sessionId = requestedSessionId
-  if (req.user) {
-    const [ownedSessions] = await pool.execute<(RowDataPacket & { sessionId: string })[]>(
-      'SELECT session_id AS sessionId FROM chat_sessions WHERE user_id = ? LIMIT 1',
-      [req.user.id],
-    )
-    if (!ownedSessions[0]) {
-      res.json({ sessionId: requestedSessionId, items: [] })
-      return
-    }
-    sessionId = ownedSessions[0].sessionId
-  }
-  const [sessions] = await pool.execute<(RowDataPacket & { userId: number | null })[]>(
-    'SELECT user_id AS userId FROM chat_sessions WHERE session_id = ? LIMIT 1',
-    [sessionId],
-  )
-  const session = sessions[0]
-  if (!session) {
-    res.json({ items: [] })
-    return
-  }
-  if (session.userId !== null && session.userId !== (req.user?.id ?? null)) throw chatOwnershipError()
-  const [messages] = await pool.execute<RowDataPacket[]>(
-    `SELECT id, sender, message, created_at AS createdAt
-     FROM chat_messages WHERE session_id = ? ORDER BY id DESC LIMIT 200`,
-    [sessionId],
-  )
-  res.json({ sessionId, items: messages.reverse() })
-}))
-
-router.get('/admin/chats', requireAuth, requireAdmin, asyncRoute(async (_req, res) => {
-  const [sessions] = await pool.execute<RowDataPacket[]>(`
-    SELECT
-      cs.session_id AS sessionId,
-      cs.user_id AS userId,
-      COALESCE(u.name, cs.contact_name) AS contactName,
-      COALESCE(u.email, cs.contact_email) AS contactEmail,
-      COALESCE(NULLIF(u.phone, ''), cs.contact_phone) AS contactPhone,
-      cs.escalation_requested AS escalationRequested,
-      cs.escalation_request AS escalationRequest,
-      cs.created_at AS createdAt,
-      cs.updated_at AS updatedAt,
-      (SELECT cm.message FROM chat_messages cm WHERE cm.session_id = cs.session_id ORDER BY cm.id DESC LIMIT 1) AS latestMessage,
-      (SELECT cm.created_at FROM chat_messages cm WHERE cm.session_id = cs.session_id ORDER BY cm.id DESC LIMIT 1) AS latestMessageAt,
-      (SELECT COUNT(*) FROM chat_messages cm WHERE cm.session_id = cs.session_id) AS messageCount
-    FROM chat_sessions cs
-    LEFT JOIN users u ON u.id = cs.user_id
-    ORDER BY COALESCE(
-      (SELECT MAX(cm.created_at) FROM chat_messages cm WHERE cm.session_id = cs.session_id),
-      cs.updated_at
-    ) DESC
-    LIMIT 100
-  `)
-  res.json({ items: sessions })
-}))
-
-router.get('/admin/chats/:sessionId', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
-  const sessionId = chatSessionIdSchema.parse(req.params.sessionId)
-  const [sessions] = await pool.execute<RowDataPacket[]>(
-    `SELECT cs.session_id AS sessionId, cs.user_id AS userId,
-      COALESCE(u.name, cs.contact_name) AS contactName,
-      COALESCE(u.email, cs.contact_email) AS contactEmail,
-      COALESCE(NULLIF(u.phone, ''), cs.contact_phone) AS contactPhone,
-      cs.escalation_requested AS escalationRequested,
-      cs.escalation_request AS escalationRequest, cs.created_at AS createdAt, cs.updated_at AS updatedAt
-     FROM chat_sessions cs
-     LEFT JOIN users u ON u.id = cs.user_id
-     WHERE cs.session_id = ? LIMIT 1`,
-    [sessionId],
-  )
-  const session = sessions[0]
-  if (!session) throw new HttpError(404, 'No encontramos esa conversación.')
-  const [messages] = await pool.execute<RowDataPacket[]>(
-    `SELECT id, sender, message, created_at AS createdAt
-     FROM chat_messages WHERE session_id = ? ORDER BY id DESC LIMIT 200`,
-    [sessionId],
-  )
-  res.json({ session, items: messages.reverse() })
-}))
-
 router.get('/admin/notifications', requireAuth, requireAdmin, asyncRoute(async (_req, res) => {
   const [rows] = await pool.execute<(RowDataPacket & {
     pendingOrders: number
     pendingAppointments: number
-    escalations: number
     criticalProducts: number
   })[]>(`
     SELECT
@@ -464,56 +179,14 @@ router.get('/admin/notifications', requireAuth, requireAdmin, asyncRoute(async (
        JOIN invoices i ON i.order_id = o.id
        WHERE i.payment_status = 'pending' AND o.status NOT IN ('cancelled', 'cart')) AS pendingOrders,
       (SELECT COUNT(*) FROM service_appointments WHERE status = 'pending') AS pendingAppointments,
-      (SELECT COUNT(*) FROM chat_sessions WHERE escalation_requested = 1) AS escalations,
       (SELECT COUNT(*) FROM products WHERE active = 1 AND stock <= 3) AS criticalProducts
   `)
   const row = rows[0]
   res.json({
     pendingOrders: Number(row?.pendingOrders ?? 0),
     pendingAppointments: Number(row?.pendingAppointments ?? 0),
-    escalations: Number(row?.escalations ?? 0),
     criticalProducts: Number(row?.criticalProducts ?? 0),
   })
-}))
-
-const chatEscalationSchema = z.object({
-  sessionId: chatSessionIdSchema,
-  name: z.string().trim().min(2).max(120),
-  email: z.string().trim().email().max(190),
-  phone: z.string().regex(/^\d{7,15}$/),
-  request: z.string().trim().min(2).max(1000),
-})
-
-router.post('/chat/escalation', chatLimiter, optionalAuth, asyncRoute(async (req, res) => {
-  const input = chatEscalationSchema.parse(req.body)
-  const connection = await pool.getConnection()
-  try {
-    await connection.beginTransaction()
-    const sessionId = await resolveChatSession(connection, input.sessionId, req.user?.id ?? null)
-    const userMessage = `Solicitud de asesor: ${input.request}`
-    const assistantMessage = 'Tu solicitud fue enviada al equipo de Bike Store. Un asesor se comunicará contigo usando los datos que compartiste.'
-    await connection.execute(
-      `UPDATE chat_sessions
-       SET escalation_requested = 1, contact_name = ?, contact_email = ?, contact_phone = ?, escalation_request = ?
-       WHERE session_id = ?`,
-      [input.name, input.email.toLowerCase(), input.phone, input.request, sessionId],
-    )
-    await connection.execute(
-      'INSERT INTO chat_messages (session_id, sender, message) VALUES (?, ?, ?), (?, ?, ?)',
-      [sessionId, 'user', userMessage, sessionId, 'assistant', assistantMessage],
-    )
-    await connection.commit()
-    res.status(201).json({ message: assistantMessage, createdAt: new Date().toISOString() })
-  } catch (error) {
-    try {
-      await connection.rollback()
-    } catch (rollbackError) {
-      console.error('No fue posible revertir la solicitud de asesoría.', rollbackError)
-    }
-    throw error
-  } finally {
-    connection.release()
-  }
 }))
 
 const appointmentSchema = z.object({
@@ -587,114 +260,6 @@ router.patch('/admin/appointments/:id/status', requireAuth, requireAdmin, asyncR
     [status, id],
   )
   res.json({ id, status })
-}))
-
-router.post('/auth/forgot-password', forgotPasswordLimiter, asyncRoute(async (req, res) => {
-  const { email: submittedEmail } = passwordResetRequestSchema.parse(req.body)
-  if (!isPasswordResetEmailConfigured()) {
-    throw new HttpError(503, 'El servicio de correo para recuperación de contraseña no está configurado.')
-  }
-  const email = submittedEmail.toLowerCase()
-  const connection = await pool.getConnection()
-  let resetRequest: { name: string; email: string; token: string } | null = null
-
-  try {
-    await connection.beginTransaction()
-    const [users] = await connection.execute<(RowDataPacket & { id: number; name: string; email: string })[]>(
-      'SELECT id, name, email FROM users WHERE email = ? AND active = 1 LIMIT 1 FOR UPDATE',
-      [email],
-    )
-    const account = users[0]
-    if (account) {
-      const token = randomBytes(32).toString('hex')
-      const tokenHash = createHash('sha256').update(token).digest('hex')
-      await connection.execute(
-        'UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE user_id = ? AND used_at IS NULL',
-        [account.id],
-      )
-      await connection.execute(
-        'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE))',
-        [account.id, tokenHash],
-      )
-      resetRequest = { name: account.name, email: account.email, token }
-    }
-    await connection.commit()
-  } catch (error) {
-    await connection.rollback()
-    throw error
-  } finally {
-    connection.release()
-  }
-
-  if (resetRequest) {
-    const { email: recipient, name, token } = resetRequest
-    void sendPasswordResetEmail(recipient, name, token).catch((error: unknown) => {
-      const code = typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: string }).code ?? 'MAIL_DELIVERY_FAILED')
-        : 'MAIL_DELIVERY_FAILED'
-      console.error('No fue posible enviar el correo de restablecimiento.', { code })
-    })
-  }
-
-  res.status(202).json({
-    message: 'Si el correo está asociado a una cuenta activa, recibirás instrucciones para restablecer la contraseña.',
-  })
-}))
-
-router.post('/auth/reset-password', resetPasswordLimiter, asyncRoute(async (req, res) => {
-  const input = passwordResetSchema.parse(req.body)
-  const passwordHash = await bcrypt.hash(input.password, 12)
-  const tokenHash = createHash('sha256').update(input.token.toLowerCase()).digest('hex')
-  const connection = await pool.getConnection()
-
-  try {
-    await connection.beginTransaction()
-    const [tokenOwners] = await connection.execute<(RowDataPacket & { userId: number })[]>(
-      'SELECT user_id AS userId FROM password_reset_tokens WHERE token_hash = ? LIMIT 1',
-      [tokenHash],
-    )
-    const tokenOwner = tokenOwners[0]
-    if (!tokenOwner) throw new HttpError(400, 'El enlace no es válido o ha expirado.')
-
-    const [users] = await connection.execute<(RowDataPacket & { id: number })[]>(
-      'SELECT id FROM users WHERE id = ? AND active = 1 LIMIT 1 FOR UPDATE',
-      [tokenOwner.userId],
-    )
-    if (!users[0]) throw new HttpError(400, 'El enlace no es válido o ha expirado.')
-
-    const [tokens] = await connection.execute<(RowDataPacket & { id: number })[]>(
-      'SELECT id FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP LIMIT 1 FOR UPDATE',
-      [tokenHash],
-    )
-    const resetToken = tokens[0]
-    if (!resetToken) throw new HttpError(400, 'El enlace no es válido o ha expirado.')
-
-    const [consumed] = await connection.execute<ResultSetHeader>(
-      'UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE id = ? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP',
-      [resetToken.id],
-    )
-    if (consumed.affectedRows !== 1) throw new HttpError(400, 'El enlace no es válido o ha expirado.')
-
-    const [updatedUser] = await connection.execute<ResultSetHeader>(
-      'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ? AND active = 1',
-      [passwordHash, tokenOwner.userId],
-    )
-    if (updatedUser.affectedRows !== 1) throw new HttpError(400, 'El enlace no es válido o ha expirado.')
-
-    await connection.execute(
-      'UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE user_id = ? AND id <> ? AND used_at IS NULL',
-      [tokenOwner.userId, resetToken.id],
-    )
-    await connection.commit()
-  } catch (error) {
-    await connection.rollback()
-    throw error
-  } finally {
-    connection.release()
-  }
-
-  res.clearCookie('bs-bike-store-session', sessionCookieOptions)
-  res.json({ message: 'La contraseña se actualizó. Inicia sesión con tu nueva contraseña.' })
 }))
 
 router.post('/auth/register', loginLimiter, asyncRoute(async (req, res) => {
@@ -1892,15 +1457,15 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
     }
     if (['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE'].includes(code)) {
       const sqlMessage = 'sqlMessage' in error ? String(error.sqlMessage) : 'Sin detalle de MySQL'
-      console.error('El esquema MySQL no coincide con el backend. Ejecuta SQL/01_schema.sql.', { code, sqlMessage })
+      console.error('El esquema MySQL no coincide con el backend. Ejecuta pnpm run db:init desde Backend/.', { code, sqlMessage })
       res.status(503).json({
-        error: 'El esquema MySQL está desactualizado. Ejecuta SQL/01_schema.sql para crear las tablas faltantes y actualizar token_version; después reinicia la API. Ejecuta SQL/02_seed.sql solo si también necesitas cargar el catálogo.',
+        error: 'El esquema MySQL está desactualizado. Desde Backend/, ejecuta pnpm run db:init y reinicia la API. El comando aplica el esquema y carga el catálogo inicial.',
       })
       return
     }
     if (code === 'ER_NO_DEFAULT_FOR_FIELD') {
       res.status(503).json({
-        error: 'El esquema de MySQL no coincide con el del proyecto. Crea la base con SQL/01_schema.sql y SQL/02_seed.sql, y reinicia la API.',
+        error: 'El esquema de MySQL no coincide con el del proyecto. Desde Backend/, ejecuta pnpm run db:init y reinicia la API.',
       })
       return
     }
@@ -1909,7 +1474,7 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
       return
     }
     if (code === 'ER_BAD_DB_ERROR') {
-      res.status(503).json({ error: 'La base de datos no existe. Ejecuta SQL/01_schema.sql y SQL/02_seed.sql, o revisa DB_NAME en Backend/.env.' })
+      res.status(503).json({ error: 'La base de datos no existe. Desde Backend/, ejecuta pnpm run db:init y revisa DB_NAME en Backend/.env.' })
       return
     }
     if (code === 'ECONNREFUSED') {

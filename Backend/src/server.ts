@@ -41,27 +41,6 @@ if (isProduction && (
   throw new Error('Producción requiere JWT_SECRET de al menos 32 caracteres y FRONTEND_ORIGIN HTTPS.')
 }
 
-if (isProduction && [
-  'PUBLIC_APP_URL',
-  'SMTP_HOST',
-  'SMTP_PORT',
-  'SMTP_USER',
-  'SMTP_PASSWORD',
-  'SMTP_FROM',
-].some((name) => !process.env[name]?.trim())) {
-  throw new Error('Producción requiere PUBLIC_APP_URL y configuración SMTP completa para restablecer contraseñas.')
-}
-
-if (isProduction) {
-  const publicAppUrl = new URL(process.env.PUBLIC_APP_URL!)
-  const smtpPort = Number(process.env.SMTP_PORT)
-  if (publicAppUrl.protocol !== 'https:' || !publicAppUrl.hostname
-    || !Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535
-    || !['true', 'false'].includes(process.env.SMTP_SECURE ?? '')) {
-    throw new Error('PUBLIC_APP_URL debe ser HTTPS y SMTP_PORT/SMTP_SECURE deben tener valores válidos.')
-  }
-}
-
 app.use(helmet())
 app.use(cors({
   origin: (origin, callback) => {
