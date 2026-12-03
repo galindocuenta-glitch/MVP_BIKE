@@ -5845,6 +5845,17 @@ function normalizePriceFilter(value: string): string {
   return String(Math.round(amount / 10_000) * 10_000)
 }
 
+const CATALOG_PRICE_PRESETS = [
+  { label: 'Hasta $2M', min: '', max: '2000000' },
+  { label: '$2M – $5M', min: '2000000', max: '5000000' },
+  { label: '$5M – $10M', min: '5000000', max: '10000000' },
+  { label: 'Más de $10M', min: '10000000', max: '' },
+]
+/** Specs más útiles para mostrar como chips en la tarjeta del catálogo. */
+const getCardSpecs = (specs: ProductSpec[]) => specs
+  .filter((spec) => !['Marca', 'Modelo'].includes(spec.label) && spec.value && spec.value.length <= 22)
+  .slice(0, 2)
+
 export default function App() {
   const prefersReducedMotion = useReducedMotion()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -5860,6 +5871,7 @@ export default function App() {
   const [wishlistProducts, setWishlistProducts] = useState<Product[]>([])
   const [activeCategory, setActiveCategory] = useState('Todas')
   const [priceSort, setPriceSort] = useState<'relevancia' | 'menor' | 'mayor'>('relevancia')
+  const [onlyInStock, setOnlyInStock] = useState(false)
   const [priceMin, setPriceMin] = useState('')
   const [priceMax, setPriceMax] = useState('')
   const [addedId, setAddedId] = useState<number | null>(null)
@@ -6370,12 +6382,26 @@ export default function App() {
     list = list.filter((product) => {
       const price = Number(product.price)
       const matchPrecio = price >= minPrice && price <= maxPrice
-      return Number.isFinite(price) && matchPrecio
+      return Number.isFinite(price) && matchPrecio && (!onlyInStock || product.stock > 0)
     })
     if (priceSort === 'menor') list = [...list].sort((a, b) => a.price - b.price)
     else if (priceSort === 'mayor') list = [...list].sort((a, b) => b.price - a.price)
     return list
   })()
+
+  const searchTerm = searchQuery.toLowerCase()
+  const categoryCounts = CATEGORIES.reduce<Record<string, number>>((counts, category) => {
+    counts[category] = storeProducts.filter((product) =>
+      (category === 'Todas' || product.category === category) &&
+      (product.name.toLowerCase().includes(searchTerm) || product.category.toLowerCase().includes(searchTerm))
+    ).length
+    return counts
+  }, {})
+  const activePricePreset = CATALOG_PRICE_PRESETS.find((preset) => preset.min === priceMin && preset.max === priceMax)?.label ?? null
+  const hasCatalogFilters = Boolean(priceMin || priceMax || activeCategory !== 'Todas' || priceSort !== 'relevancia' || onlyInStock || searchQuery)
+  const clearCatalogFilters = () => {
+    setPriceMin(''); setPriceMax(''); setActiveCategory('Todas'); setPriceSort('relevancia'); setOnlyInStock(false); setSearchQuery('')
+  }
 
   const catalogAnimationKey = filteredProducts
     .map((product) => `${product.id}:${product.img}`)
@@ -7141,11 +7167,11 @@ export default function App() {
                 Bicicletas Destacadas
               </h2>
             </div>
-            {searchQuery && (
-              <p className="text-sm text-gray-500 hidden md:block">
-                {filteredProducts.length} resultado{filteredProducts.length !== 1 ? 's' : ''} para "{searchQuery}"
-              </p>
-            )}
+            <p className="catalog-results text-sm text-gray-500" aria-live="polite">
+              <span className="catalog-results__count" key={filteredProducts.length}>{filteredProducts.length}</span>
+              {' '}bicicleta{filteredProducts.length !== 1 ? 's' : ''}
+              {searchQuery && <> para <strong className="text-[#0D5C3A]">"{searchQuery}"</strong></>}
+            </p>
           </div>
 
           {/* Category filter */}
@@ -7154,21 +7180,19 @@ export default function App() {
               <button
                 key={cat}
                 onClick={() => setActiveCategory(cat)}
-                className={`relative min-h-11 px-4 sm:px-5 py-2 rounded-full text-sm font-bold transition-all duration-200 ${
-                  activeCategory === cat
-                    ? 'bg-[#0D5C3A] text-white shadow-md'
-                    : 'bg-[#F4F4F5] text-gray-600 hover:bg-gray-200'
-                }`}
+                aria-pressed={activeCategory === cat}
+                className={`catalog-chip ${activeCategory === cat ? 'is-active' : ''}`}
               >
-                {cat}
                 {activeCategory === cat && (
                   <motion.span
-                    layoutId="catalog-category-underline"
+                    layoutId="catalog-category-pill"
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-4 bottom-1 h-0.5 rounded-full bg-white"
-                    transition={{ duration: prefersReducedMotion ? 0 : 0.25, ease: 'easeOut' }}
+                    className="catalog-chip__pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34, duration: prefersReducedMotion ? 0 : undefined }}
                   />
                 )}
+                <span className="relative z-[1]">{cat}</span>
+                <span className="catalog-chip__count relative z-[1]">{categoryCounts[cat] ?? 0}</span>
               </button>
             ))}
             <div className="catalog-sort ml-auto flex items-center gap-2">
@@ -7217,10 +7241,31 @@ export default function App() {
               />
               <span className="text-xs text-gray-400">COP</span>
             </div>
-            {(priceMin || priceMax || activeCategory !== 'Todas' || priceSort !== 'relevancia') && (
+            <div className="catalog-presets flex flex-wrap gap-1.5">
+              {CATALOG_PRICE_PRESETS.map((preset) => {
+                const active = activePricePreset === preset.label
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => { setPriceMin(active ? '' : preset.min); setPriceMax(active ? '' : preset.max) }}
+                    className={`catalog-preset ${active ? 'is-active' : ''}`}
+                  >
+                    {preset.label}
+                  </button>
+                )
+              })}
+            </div>
+            <label className="catalog-stock-toggle">
+              <input type="checkbox" checked={onlyInStock} onChange={(event) => setOnlyInStock(event.target.checked)} />
+              <span className="catalog-stock-toggle__track" aria-hidden="true"><span /></span>
+              Solo disponibles
+            </label>
+            {hasCatalogFilters && (
               <button
-                onClick={() => { setPriceMin(''); setPriceMax(''); setActiveCategory('Todas'); setPriceSort('relevancia') }}
-                className="ml-auto text-xs font-bold text-[#0D5C3A] hover:underline flex items-center gap-1"
+                onClick={clearCatalogFilters}
+                className="catalog-clear ml-auto text-xs font-bold text-[#0D5C3A] hover:underline flex items-center gap-1"
               >
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
                 Limpiar filtros
@@ -7229,13 +7274,15 @@ export default function App() {
           </div>
 
           {filteredProducts.length === 0 ? (
-            <div className="text-center py-16 text-gray-400">
+            <div className="catalog-empty text-center py-16 text-gray-400">
               <svg className="w-16 h-16 mx-auto mb-4 opacity-20" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24">
                 <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
               </svg>
-              <p className="font-medium">No se encontraron bicicletas para "{searchQuery}"</p>
-              <button onClick={() => setSearchQuery('')} className="mt-3 text-[#0D5C3A] text-sm font-bold hover:underline">
-                Limpiar búsqueda
+              <p className="font-medium">
+                {searchQuery ? <>No se encontraron bicicletas para "{searchQuery}"</> : 'Ninguna bicicleta coincide con estos filtros'}
+              </p>
+              <button onClick={clearCatalogFilters} className="mt-3 text-[#0D5C3A] text-sm font-bold hover:underline">
+                Limpiar búsqueda y filtros
               </button>
             </div>
           ) : (
@@ -7263,8 +7310,8 @@ export default function App() {
                       decoding="async"
                       onError={(event) => handleImageFallback(event, getBikeImageFallback(p.category))}
                     />
-                    <div className="absolute inset-0 bg-transparent transition-colors duration-200 flex items-center justify-center">
-                      <div className="opacity-0 group-hover:opacity-100 transition-opacity duration-200 bg-white/90 backdrop-blur-sm rounded-full px-3 py-1.5 flex items-center gap-1.5 text-xs font-bold text-[#0D5C3A]">
+                    <div className="catalog-card__overlay absolute inset-0 flex items-end justify-center pb-4">
+                      <div className="catalog-card__quick bg-white/95 backdrop-blur-sm rounded-full px-4 py-2 flex items-center gap-1.5 text-xs font-bold text-[#0D5C3A] shadow-lg">
                         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
                           <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>
                         </svg>
@@ -7276,16 +7323,32 @@ export default function App() {
                         Agotado
                       </span>
                     )}
-                    {p.stock > 0 && p.badge && (
-                      <span className="absolute top-3 left-3 bg-[#0D5C3A] text-white text-[10px] font-bold px-2.5 py-1 rounded-full tracking-wider uppercase">
-                        {p.badge}
+                    {p.stock > 0 && (p.badge || p.offerDiscount) && (
+                      <span className="absolute top-3 left-3 z-10 flex flex-col items-start gap-1.5">
+                        {p.offerDiscount ? (
+                          <span className="catalog-card__discount">-{p.offerDiscount}%</span>
+                        ) : null}
+                        {p.badge && (
+                          <span className="bg-[#0D5C3A] text-white text-[10px] font-bold px-2.5 py-1 rounded-full tracking-wider uppercase">
+                            {p.badge}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {p.stock > 0 && p.stock <= 3 && (
+                      <span className="catalog-card__low-stock">
+                        <span className="catalog-card__low-stock-dot" aria-hidden="true" />
+                        {p.stock === 1 ? '¡Última unidad!' : `¡Últimas ${p.stock} unidades!`}
                       </span>
                     )}
                     <button
-                      onClick={() => toggleWishlist(p.id)}
-                      className="absolute top-3 right-3 bg-white/90 backdrop-blur-sm p-2 rounded-full hover:bg-white transition-colors"
+                      onClick={(event) => { event.stopPropagation(); toggleWishlist(p.id) }}
+                      aria-label={wishlist.includes(p.id) ? `Quitar ${p.name} de favoritos` : `Agregar ${p.name} a favoritos`}
+                      aria-pressed={wishlist.includes(p.id)}
+                      className={`catalog-card__wish absolute top-3 right-3 z-10 bg-white/90 backdrop-blur-sm p-2 rounded-full hover:bg-white transition-colors ${wishlist.includes(p.id) ? 'is-active' : ''}`}
                     >
                       <svg
+                        key={wishlist.includes(p.id) ? 'on' : 'off'}
                         className={`w-4 h-4 transition-colors ${wishlist.includes(p.id) ? 'fill-[#0D5C3A] text-[#0D5C3A]' : 'text-gray-400'}`}
                         fill={wishlist.includes(p.id) ? 'currentColor' : 'none'}
                         stroke="currentColor"
@@ -7301,6 +7364,13 @@ export default function App() {
                     <span className="catalog-card__eyebrow">{p.category}</span>
                     <h3 className="catalog-card__title">{p.name}</h3>
                     <p className="catalog-card__description line-clamp-2">{p.description}</p>
+                    {getCardSpecs(p.specs).length > 0 && (
+                      <ul className="catalog-card__specs" aria-label="Características principales">
+                        {getCardSpecs(p.specs).map((spec) => (
+                          <li key={spec.label} title={spec.label}>{spec.value}</li>
+                        ))}
+                      </ul>
+                    )}
                     <div className="catalog-card__purchase mt-auto flex items-center justify-between gap-2">
                       <span className="flex flex-col">
                         {p.offerDiscount && p.originalPrice && <span className="text-xs text-gray-400 line-through">${p.originalPrice.toLocaleString('es-CO')}</span>}
@@ -7318,7 +7388,17 @@ export default function App() {
                             : 'bg-[#0D5C3A] hover:bg-[#1A8A5A]'
                         }`}
                       >
-                        {p.stock === 0 ? 'Sin stock' : addedId === p.id ? '✓ Agregado' : 'Agregar al carrito'}
+                        {p.stock === 0 ? 'Sin stock' : addedId === p.id ? (
+                          <span className="catalog-card__added flex items-center gap-1.5">
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={3} viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg>
+                            Agregado
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-1.5">
+                            <CartIcon className="catalog-card__cart-icon w-4 h-4" />
+                            Agregar al carrito
+                          </span>
+                        )}
                       </button>
                     </div>
                   </div>
