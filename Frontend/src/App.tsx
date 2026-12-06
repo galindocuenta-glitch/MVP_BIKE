@@ -47,12 +47,6 @@ import {
 } from './order-queues'
 import { jsPDF } from 'jspdf'
 import { downloadReportPdf } from './report-pdf'
-import fotoNairoQuintana from './assets/leyendas/nairo-quintana.jpg'
-import fotoMarianaPajon from './assets/leyendas/mariana-pajon.jpg'
-import fotoEganBernal from './assets/leyendas/egan-bernal.jpg'
-import fotoRigobertoUran from './assets/leyendas/rigoberto-uran.jpg'
-import fotoEstebanChaves from './assets/leyendas/esteban-chaves.jpg'
-import fotoCarlosRamirez from './assets/leyendas/carlos-ramirez.jpg'
 
 let cartAudioContext: AudioContext | null = null
 gsap.registerPlugin(useGSAP, ScrollTrigger)
@@ -62,6 +56,15 @@ type CatalogAnimationVariant = 'tarjeta' | 'imagen' | 'tarjeta+imagen'
 type CatalogScrollMode = 'toggleActions' | 'scrub'
 
 const MAX_PASSWORD_CHARACTERS = 72
+const PASSWORD_RULE_MESSAGE = 'La contraseña debe tener entre 8 y 72 caracteres, mayúscula, minúscula, número y carácter especial.'
+const PASSWORD_RULE_HINT = 'Mínimo 8 caracteres, con mayúscula, minúscula, número y carácter especial.'
+const isValidPassword = (password: string) =>
+  password.length >= 8 && password.length <= MAX_PASSWORD_CHARACTERS
+  && /[A-Z]/.test(password) && /[a-z]/.test(password) && /[0-9]/.test(password) && /[^A-Za-z0-9\s]/.test(password)
+const MIN_PRODUCT_PRICE = 10_000
+const MAX_PRODUCT_PRICE = 100_000_000
+const MAX_PRODUCT_PRICE_CHARACTERS = String(MAX_PRODUCT_PRICE).length
+const MIN_PRODUCT_STOCK = 1
 const MAX_PRODUCT_STOCK = 1_000
 const MAX_PRODUCT_STOCK_CHARACTERS = String(MAX_PRODUCT_STOCK).length
 
@@ -877,42 +880,6 @@ const ALL_PRODUCTS: Product[] = [
 const CATEGORIES = ['Todas', 'Todo Terreno', 'Ruta', 'Urbana', 'Eléctrica', 'Infantil']
 const ADMIN_PRODUCT_CATEGORIES = [...CATEGORIES.slice(1), 'Repuestos', 'Accesorios']
 
-const COLOMBIA_DEPTS: Record<string, string[]> = {
-  'Amazonas': ['Leticia','Puerto Nariño'],
-  'Antioquia': ['Medellín','Abejorral','Abriaquí','Alejandría','Amagá','Amalfi','Andes','Angelópolis','Angostura','Anorí','Santa Fe de Antioquia','Anzá','Apartadó','Arboletes','Argelia','Armenia','Barbosa','Belmira','Bello','Betania','Betulia','Ciudad Bolívar','Briceño','Buriticá','Cáceres','Caicedo','Caldas','Campamento','Cañasgordas','Caracolí','Caramanta','Carepa','El Carmen de Viboral','Carolina del Príncipe','Caucasia','Chigorodó','Cisneros','Cocorná','Concepción','Concordia','Copacabana','Dabeiba','Donmatías','Ebéjico','El Bagre','Entrerríos','Envigado','Fredonia','Frontino','Giraldo','Girardota','Gómez Plata','Granada','Guadalupe','Guarne','Guatapé','Heliconia','Hispania','Itagüí','Ituango','Jardín','Jericó','La Ceja','La Estrella','La Pintada','La Unión','Liborina','Maceo','Marinilla','Montebello','Murindó','Mutatá','Nariño','Necoclí','Nechí','Olaya','Peñol','Peque','Pueblorrico','Puerto Berrío','Puerto Nare','Puerto Triunfo','Remedios','Retiro','Rionegro','Sabanalarga','Sabaneta','Salgar','San Andrés de Cuerquia','San Carlos','San Francisco','San Jerónimo','San José de la Montaña','San Juan de Urabá','San Luis','San Pedro de los Milagros','San Pedro de Urabá','San Rafael','San Roque','San Vicente Ferrer','Santa Bárbara','Santa Rosa de Osos','Santo Domingo','El Santuario','Segovia','Sonsón','Sopetrán','Támesis','Tarazá','Tarso','Titiribí','Toledo','Turbo','Uramita','Urrao','Valdivia','Valparaíso','Vegachí','Venecia','Vigía del Fuerte','Yalí','Yarumal','Yolombó','Yondó','Zaragoza'],
-  'Arauca': ['Arauca','Arauquita','Cravo Norte','Fortul','Puerto Rondón','Saravena','Tame'],
-  'Atlántico': ['Barranquilla','Baranoa','Campo de la Cruz','Candelaria','Galapa','Juan de Acosta','Luruaco','Malambo','Manatí','Palmar de Varela','Piojó','Polonuevo','Ponedera','Puerto Colombia','Repelón','Sabanagrande','Sabanalarga','Santa Lucía','Santo Tomás','Soledad','Suan','Tubará','Usiacurí'],
-  'Bogotá D.C.': ['Bogotá, D.C.'],
-  'Bolívar': ['Cartagena de Indias','Achí','Altos del Rosario','Arenal','Arjona','Arroyohondo','Barranco de Loba','Calamar','Cantagallo','Cicuco','Clemencia','Córdoba','El Carmen de Bolívar','El Guamo','El Peñón','Hatillo de Loba','Magangué','Mahates','Margarita','María la Baja','Montecristo','Mompós','Morales','Norosí','Pinillos','Regidor','Río Viejo','San Cristóbal','San Estanislao','San Fernando','San Jacinto','San Jacinto del Cauca','San Juan Nepomuceno','San Martín de Loba','San Pablo','Santa Catalina','Santa Rosa','Santa Rosa del Sur','Simití','Soplaviento','Talaigua Nuevo','Tiquisio','Turbaco','Turbaná','Villanueva','Zambrano'],
-  'Boyacá': ['Tunja','Almeida','Aquitania','Arcabuco','Belén','Berbeo','Betéitiva','Boavita','Boyacá','Briceño','Buenavista','Busbanzá','Caldas','Campohermoso','Cerinza','Chinavita','Chiquinquirá','Chíquiza','Chiscas','Chita','Chitaraque','Chivatá','Chivor','Ciénega','Cómbita','Coper','Corrales','Covarachía','Cubará','Cucaita','Cuítiva','Duitama','El Cocuy','El Espino','Firavitoba','Floresta','Gachantivá','Gámeza','Garagoa','Guacamayas','Guateque','Guayatá','Güicán','Iza','Jenesano','Jericó','La Capilla','La Uvita','La Victoria','Labranzagrande','Macanal','Maripí','Miraflores','Mongua','Monguí','Moniquirá','Motavita','Muzo','Nobsa','Nuevo Colón','Oicatá','Otanche','Pachavita','Páez','Paipa','Pajarito','Panqueba','Pauna','Paya','Paz de Río','Pesca','Pisba','Puerto Boyacá','Quípama','Ramiriquí','Ráquira','Rondón','Saboyá','Sáchica','Samacá','San Eduardo','San José de Pare','San Luis de Gaceno','San Mateo','San Miguel de Sema','San Pablo de Borbur','Santa María','Santa Rosa de Viterbo','Santa Sofía','Santana','Sativanorte','Sativasur','Siachoque','Soatá','Socha','Socotá','Sogamoso','Somondoco','Sora','Soracá','Sotaquirá','Susacón','Sutamarchán','Sutatenza','Tasco','Tenza','Tibaná','Tibasosa','Tinjacá','Tipacoque','Toca','Togüí','Tópaga','Tota','Tununguá','Turmequé','Tuta','Tutazá','Úmbita','Ventaquemada','Villa de Leyva','Viracachá','Zetaquira'],
-  'Caldas': ['Manizales','Aguadas','Anserma','Aranzazu','Belalcázar','Chinchiná','Filadelfia','La Dorada','La Merced','Manzanares','Marmato','Marquetalia','Marulanda','Neira','Norcasia','Pácora','Palestina','Pensilvania','Riosucio','Risaralda','Salamina','Samaná','San José','Supía','Victoria','Villamaría','Viterbo'],
-  'Caquetá': ['Florencia','Albania','Belén de los Andaquíes','Cartagena del Chairá','Curillo','El Doncello','El Paujil','La Montañita','Milán','Morelia','Puerto Rico','San José del Fragua','San Vicente del Caguán','Solano','Solita','Valparaíso'],
-  'Casanare': ['Yopal','Aguazul','Chámeza','Hato Corozal','La Salina','Maní','Monterrey','Nunchía','Orocué','Paz de Ariporo','Pore','Recetor','Sabanalarga','Sácama','San Luis de Palenque','Támara','Tauramena','Trinidad','Villanueva'],
-  'Cauca': ['Popayán','Almaguer','Argelia','Balboa','Bolívar','Buenos Aires','Cajibío','Caldono','Caloto','Corinto','El Tambo','Florencia','Guachené','Guapi','Inzá','Jambaló','La Sierra','La Vega','López de Micay','Mercaderes','Miranda','Morales','Padilla','Páez','Patía','Piamonte','Piendamó','Puerto Tejada','Puracé','Rosas','San Sebastián','Santa Rosa','Santander de Quilichao','Silvia','Sotará','Suárez','Sucre','Timbío','Timbiquí','Toribío','Totoró','Villa Rica'],
-  'Cesar': ['Valledupar','Aguachica','Agustín Codazzi','Astrea','Becerril','Bosconia','Chimichagua','Chiriguaná','Curumaní','El Copey','El Paso','Gamarra','González','La Gloria','La Jagua de Ibirico','La Paz','Manaure Balcón del Cesar','Pailitas','Pelaya','Pueblo Bello','Río de Oro','San Alberto','San Diego','San Martín','Tamalameque'],
-  'Chocó': ['Quibdó','Acandí','Alto Baudó','Atrato','Bagadó','Bahía Solano','Bajo Baudó','Belén de Bajirá','Bojayá','Cantón de San Pablo','Cértegui','Condoto','El Carmen de Atrato','El Carmen del Darién','Istmina','Juradó','Litoral del San Juan','Lloró','Medio Atrato','Medio Baudó','Medio San Juan','Nóvita','Nuquí','Río Iró','Río Quito','Riosucio','San José del Palmar','Sipí','Tadó','Unguía','Unión Panamericana'],
-  'Cundinamarca': ['Agua de Dios','Albán','Anapoima','Anolaima','Apulo','Arbeláez','Beltrán','Bituima','Bojacá','Cabrera','Cachipay','Cajicá','Caparrapí','Cáqueza','Carmen de Carupa','Chaguaní','Chía','Chipaque','Choachí','Chocontá','Cogua','Cota','Cucunubá','El Colegio','El Peñón','El Rosal','Facatativá','Fómeque','Fosca','Funza','Fúquene','Fusagasugá','Gachalá','Gachancipá','Gachetá','Gama','Girardot','Granada','Guachetá','Guaduas','Guasca','Guataquí','Guatavita','Guayabal de Síquima','Guayabetal','Gutiérrez','Jerusalén','Junín','La Calera','La Mesa','La Palma','La Peña','La Vega','Lenguazaque','Machetá','Madrid','Manta','Medina','Mosquera','Nariño','Nemocón','Nilo','Nimaima','Nocaima','Pacho','Paime','Pandi','Paratebueno','Pasca','Puerto Salgar','Pulí','Quebradanegra','Quetame','Quipile','Ricaurte','San Antonio del Tequendama','San Bernardo','San Cayetano','San Francisco','San Juan de Rioseco','Sasaima','Sesquilé','Sibaté','Silvania','Simijaca','Soacha','Sopó','Subachoque','Suesca','Supatá','Susa','Sutatausa','Tabio','Tausa','Tena','Tenjo','Tibacuy','Tibirita','Tocaima','Tocancipá','Topaipí','Ubalá','Ubaque','Villa de San Diego de Ubaté','Une','Útica','Venecia','Vergara','Vianí','Villagómez','Villapinzón','Villeta','Viotá','Yacopí','Zipacón','Zipaquirá'],
-  'Córdoba': ['Montería','Ayapel','Buenavista','Canalete','Cereté','Chimá','Chinú','Ciénaga de Oro','Cotorra','La Apartada','Lorica','Los Córdobas','Momil','Montelíbano','Moñitos','Planeta Rica','Pueblo Nuevo','Puerto Escondido','Puerto Libertador','Purísima de la Concepción','Sahagún','San Andrés de Sotavento','San Antero','San Bernardo del Viento','San Carlos','San José de Uré','San Pelayo','Tierralta','Tuchín','Valencia'],
-  'Guainía': ['Inírida'],
-  'Guaviare': ['San José del Guaviare','Calamar','El Retorno','Miraflores'],
-  'Huila': ['Neiva','Acevedo','Agrado','Aipe','Algeciras','Altamira','Baraya','Campoalegre','Colombia','Elías','Garzón','Gigante','Guadalupe','Hobo','Íquira','Isnos','La Argentina','La Plata','Nátaga','Oporapa','Paicol','Palermo','Palestina','Pital','Pitalito','Rivera','Saladoblanco','San Agustín','Santa María','Suaza','Tarqui','Tesalia','Tello','Teruel','Timaná','Villavieja','Yaguará'],
-  'La Guajira': ['Riohacha','Albania','Barrancas','Dibulla','Distracción','El Molino','Fonseca','Hatonuevo','La Jagua del Pilar','Maicao','Manaure','San Juan del Cesar','Uribia','Urumita','Villanueva'],
-  'Magdalena': ['Santa Marta','Algarrobo','Aracataca','Ariguaní','Cerro de San Antonio','Chibolo','Ciénaga','Concordia','El Banco','El Piñón','El Retén','Fundación','Guamal','Nueva Granada','Pedraza','Pijiño del Carmen','Pivijay','Plato','Puebloviejo','Remolino','Sabanas de San Ángel','Salamina','San Sebastián de Buenavista','San Zenón','Santa Ana','Santa Bárbara de Pinto','Sitionuevo','Tenerife','Zapayán','Zona Bananera'],
-  'Meta': ['Villavicencio','Acacías','Barranca de Upía','Cabuyaro','Castilla la Nueva','Cubarral','Cumaral','El Calvario','El Castillo','El Dorado','Fuente de Oro','Granada','Guamal','La Macarena','Lejanías','Mapiripán','Mesetas','Puerto Concordia','Puerto Gaitán','Puerto Lleras','Puerto López','Puerto Rico','Restrepo','San Carlos de Guaroa','San Juan de Arama','San Juanito','San Martín','Uribe','Vista Hermosa'],
-  'Nariño': ['Pasto','Albán','Aldana','Ancuyá','Arboleda','Barbacoas','Belén','Buesaco','Chachagüí','Colón','Consacá','Contadero','Córdoba','Cuaspud','Cumbal','Cumbitara','El Charco','El Peñol','El Rosario','El Tablón de Gómez','El Tambo','Funes','Guachucal','Guaitarilla','Gualmatán','Iles','Imués','Ipiales','La Cruz','La Florida','La Llanada','La Tola','La Unión','Leiva','Linares','Los Andes','Magüí','Mallama','Mosquera','Nariño','Olaya Herrera','Ospina','Francisco Pizarro','Policarpa','Potosí','Providencia','Puerres','Pupiales','Ricaurte','Roberto Payán','Samaniego','San Bernardo','San Lorenzo','San Pablo','San Pedro de Cartago','Sandoná','Santa Bárbara','Santacruz','Sapuyes','Taminango','Tangua','Tumaco','Túquerres','Yacuanquer'],
-  'Norte de Santander': ['Cúcuta','Ábrego','Arboledas','Bochalema','Bucarasica','Cácota','Cachirá','Chinácota','Chitagá','Convención','Cucutilla','Durania','El Carmen','El Tarra','El Zulia','Gramalote','Hacarí','Herrán','La Esperanza','La Playa','Labateca','Los Patios','Lourdes','Mutiscua','Ocaña','Pamplona','Pamplonita','Puerto Santander','Ragonvalia','Salazar','San Calixto','San Cayetano','Santiago','Sardinata','Silos','Teorama','Tibú','Toledo','Villa Caro','Villa del Rosario'],
-  'Putumayo': ['Mocoa','Colón','Orito','Puerto Asís','Puerto Caicedo','Puerto Guzmán','Puerto Leguízamo','San Francisco','San Miguel','Santiago','Sibundoy','Valle del Guamuez','Villagarzón'],
-  'Quindío': ['Armenia','Buenavista','Calarcá','Circasia','Córdoba','Filandia','Génova','La Tebaida','Montenegro','Pijao','Quimbaya','Salento'],
-  'Risaralda': ['Pereira','Apía','Balboa','Belén de Umbría','Dosquebradas','Guática','La Celia','La Virginia','Marsella','Mistrató','Pueblo Rico','Quinchía','Santa Rosa de Cabal','Santuario'],
-  'San Andrés y Providencia': ['San Andrés','Providencia'],
-  'Santander': ['Bucaramanga','Aguada','Albania','Aratoca','Barbosa','Barichara','Barrancabermeja','Betulia','Bolívar','Cabrera','California','Capitanejo','Carcasí','Cepitá','Cerrito','Charalá','Charta','Chima','Chipatá','Cimitarra','Concepción','Confines','Contratación','Coromoro','Curití','El Carmen de Chucurí','El Guacamayo','El Peñón','El Playón','El Socorro','Encino','Enciso','Florián','Floridablanca','Galán','Gámbita','Girón','Guaca','Guadalupe','Guapotá','Guavatá','Güepsa','Hato','Jesús María','Jordán','La Belleza','La Paz','Landázuri','Lebrija','Los Santos','Macaravita','Málaga','Matanza','Mogotes','Molagavita','Ocamonte','Oiba','Onzaga','Palmar','Palmas del Socorro','Páramo','Piedecuesta','Pinchote','Puente Nacional','Puerto Parra','Puerto Wilches','Rionegro','Sabana de Torres','San Andrés','San Benito','San Gil','San Joaquín','San José de Miranda','San Miguel','San Vicente de Chucurí','Santa Bárbara','Santa Helena del Opón','Simacota','Suaita','Sucre','Suratá','Tona','Valle de San José','Vélez','Vetas','Villanueva','Zapatoca'],
-  'Sucre': ['Sincelejo','Buenavista','Caimito','Chalán','Colosó','Corozal','Coveñas','El Roble','Galeras','Guaranda','La Unión','Los Palmitos','Majagual','Morroa','Ovejas','Palmito','Sampués','San Benito Abad','San Juan de Betulia','San Marcos','San Onofre','San Pedro','Santiago de Tolú','Sincé','Sucre','Tolú Viejo'],
-  'Tolima': ['Ibagué','Alpujarra','Alvarado','Ambalema','Anzoátegui','Armero','Ataco','Cajamarca','Carmen de Apicalá','Casabianca','Chaparral','Coello','Coyaima','Cunday','Dolores','Espinal','Falan','Flandes','Fresno','Guamo','Herveo','Honda','Icononzo','Lérida','Líbano','Mariquita','Melgar','Murillo','Natagaima','Ortega','Palocabildo','Piedras','Planadas','Prado','Purificación','Rioblanco','Roncesvalles','Rovira','Saldaña','San Antonio','San Luis','Santa Isabel','Suárez','Valle de San Juan','Venadillo','Villahermosa','Villarrica'],
-  'Valle del Cauca': ['Cali','Alcalá','Andalucía','Ansermanuevo','Argelia','Bolívar','Buenaventura','Buga','Bugalagrande','Caicedonia','Calima','Candelaria','Cartago','Dagua','El Águila','El Cairo','El Cerrito','El Dovio','Florida','Ginebra','Guacarí','Jamundí','La Cumbre','La Unión','La Victoria','Obando','Palmira','Pradera','Restrepo','Riofrío','Roldanillo','San Pedro','Sevilla','Toro','Trujillo','Tuluá','Ulloa','Versalles','Vijes','Yotoco','Yumbo','Zarzal'],
-  'Vaupés': ['Mitú','Carurú','Taraira'],
-  'Vichada': ['Puerto Carreño','Cumaribo','La Primavera','Santa Rosalía'],
-}
-
 const PART_CATEGORIES = [
   {
     title: 'Llantas y Rines',
@@ -1152,7 +1119,7 @@ function ProductDetailModal({
                   <span className="text-3xl font-black text-[#1A1A1A]" style={{ fontFamily: 'Montserrat, sans-serif' }}>
                     {product.priceLabel}
                   </span>
-                  <span className="text-xs text-gray-400">COP · IVA incluido</span>
+                  <span className="text-xs text-gray-400">IVA incluido</span>
                 </div>
 
                 {/* Stock indicator */}
@@ -1257,80 +1224,13 @@ function QuantityStepper({
   )
 }
 
-// ─── Leyendas del ciclismo colombiano (homenaje en el hero) ─────────────────
-const LEYENDAS_COLOMBIA = [
-  { nombre: 'Egan Bernal', logro: 'Campeón del Tour de Francia 2019 y del Giro de Italia 2021' },
-  { nombre: 'Nairo Quintana', logro: 'Campeón del Giro de Italia 2014 y de la Vuelta a España 2016' },
-  { nombre: 'Mariana Pajón', logro: 'Bicampeona olímpica: Londres 2012 y Río 2016' },
-  { nombre: 'Rigoberto Urán', logro: 'Plata olímpica en Londres 2012 y subcampeón del Tour 2017' },
-  { nombre: 'Lucho Herrera', logro: 'Campeón de la Vuelta a España 1987' },
-  { nombre: 'Carlos Ramírez', logro: 'Bronce olímpico en Río 2016 y Tokio 2020' },
-  { nombre: 'Santiago Botero', logro: 'Campeón mundial de contrarreloj 2002' },
-  { nombre: 'Esteban Chaves', logro: 'Subcampeón del Giro de Italia 2016' },
-] as const
-
-// Fotos con licencia libre de Wikimedia Commons: la licencia exige mostrar autor y licencia.
-interface LeyendaHero {
-  nombre: string
-  logro: string
-  pie: string
-  autor: string
-  licencia: string
-}
-
 interface HeroSlide {
   src: string
   alt: string
   posicionFoco: string
-  leyenda?: LeyendaHero
 }
 
-const LEYENDAS_HERO: HeroSlide[] = [
-  {
-    src: fotoEganBernal, posicionFoco: '72% 60%', alt: "Egan Bernal en el Giro d'Italia 2021",
-    leyenda: { nombre: 'Egan Bernal', logro: 'Campeón del Tour de Francia 2019 y del Giro de Italia 2021', pie: "Giro d'Italia 2021", autor: 'Petar Milošević', licencia: 'CC BY 4.0' },
-  },
-  {
-    src: fotoNairoQuintana, posicionFoco: '45% 30%', alt: "Nairo Quintana en el Giro d'Italia 2024",
-    leyenda: { nombre: 'Nairo Quintana', logro: 'Campeón del Giro de Italia 2014 y de la Vuelta a España 2016', pie: "Giro d'Italia 2024", autor: 'Filip Bossuyt', licencia: 'CC BY 2.0' },
-  },
-  {
-    src: fotoMarianaPajon, posicionFoco: '35% 45%', alt: 'Mariana Pajón en la Copa Mundo UCI de BMX, Glasgow 2022',
-    leyenda: { nombre: 'Mariana Pajón', logro: 'Bicampeona olímpica de BMX: Londres 2012 y Río 2016', pie: 'Copa Mundo UCI BMX, Glasgow 2022', autor: 'Cs-wolves', licencia: 'CC BY-SA 4.0' },
-  },
-  {
-    src: fotoRigobertoUran, posicionFoco: '50% 35%', alt: 'Rigoberto Urán montando con EF Education First',
-    leyenda: { nombre: 'Rigoberto Urán', logro: 'Plata olímpica en Londres 2012 y subcampeón del Tour 2017', pie: 'EF Education First, 2019', autor: 'Ray Rogers', licencia: 'CC BY-SA 2.0' },
-  },
-  {
-    src: fotoEstebanChaves, posicionFoco: '30% 50%', alt: "Esteban Chaves con la maglia rosa en el Giro d'Italia 2016",
-    leyenda: { nombre: 'Esteban Chaves', logro: 'Subcampeón del Giro de Italia 2016', pie: "Giro d'Italia 2016", autor: 'Dacoucou', licencia: 'CC BY-SA 4.0' },
-  },
-  {
-    src: fotoCarlosRamirez, posicionFoco: '55% 45%', alt: 'Carlos Ramírez en la Copa Mundo UCI de BMX, Bogotá 2021',
-    leyenda: { nombre: 'Carlos Ramírez', logro: 'Bronce olímpico de BMX en Río 2016 y Tokio 2020', pie: 'Copa Mundo UCI BMX, Bogotá 2021', autor: 'Felipe Ayarza', licencia: 'CC BY-SA 4.0' },
-  },
-]
-
-// Intercala: bicicleta, leyenda, bicicleta, leyenda… (una diapositiva a la vez)
-const HERO_SLIDES: HeroSlide[] = (() => {
-  const bicis: HeroSlide[] = CONFIG.imagenes.map((image) => ({ ...image }))
-  const total = Math.max(bicis.length, LEYENDAS_HERO.length)
-  const result: HeroSlide[] = []
-  for (let i = 0; i < total; i += 1) {
-    if (bicis[i]) result.push(bicis[i])
-    if (LEYENDAS_HERO[i]) result.push(LEYENDAS_HERO[i])
-  }
-  return result
-})()
-
-function ColombiaFlag({ className = '' }: { className?: string }) {
-  return (
-    <span className={`colombia-flag ${className}`} aria-hidden="true">
-      <span /><span /><span />
-    </span>
-  )
-}
+const HERO_SLIDES: HeroSlide[] = CONFIG.imagenes.map((image) => ({ ...image }))
 
 // Cart icon SVG (shopping cart, not bag)
 function CartIcon({ className = 'w-5 h-5' }: { className?: string }) {
@@ -1639,7 +1539,7 @@ function PartsModal({
             <p className="text-sm text-gray-500 mb-5">
               {isWheelCategory && selectedWheelType !== null
                 ? `Elige entre estas 4 opciones de ${['llantas', 'rines', 'cámaras', 'kits tubeless'][selectedWheelType]}. Fotografías reales de referencia; comprueba la medida antes de comprar.`
-                : `${category.desc} Precios en pesos colombianos.`}
+                : `${category.desc} Precios con IVA incluido.`}
             </p>
             <div className="parts-modal__product-grid grid grid-cols-1 sm:grid-cols-2 gap-4">
               {products.map((product, productIndex) => {
@@ -1787,7 +1687,7 @@ function TerminosModal({ onClose }: { onClose: () => void }) {
 
       <section>
         <h3 className="font-black text-[#1A1A1A] text-base mb-2">2. Descripción del servicio</h3>
-        <p>BS Bike Store es una tienda en línea dedicada a la comercialización de bicicletas y accesorios para ciclistas en Colombia. Nos reservamos el derecho de actualizar o retirar productos sin previo aviso.</p>
+        <p>BS Bike Store es una tienda en línea dedicada a la comercialización de bicicletas y accesorios para ciclistas. Nos reservamos el derecho de actualizar o retirar productos sin previo aviso.</p>
       </section>
 
       <section>
@@ -1797,7 +1697,7 @@ function TerminosModal({ onClose }: { onClose: () => void }) {
 
       <section>
         <h3 className="font-black text-[#1A1A1A] text-base mb-2">4. Precios y disponibilidad</h3>
-        <p>Todos los precios publicados están expresados en Pesos Colombianos (COP) e incluyen IVA. BS Bike Store se reserva el derecho de modificar precios sin previo aviso. La disponibilidad de los productos está sujeta al inventario existente. En caso de error en el precio publicado, nos contactaremos con el cliente antes de procesar el pedido.</p>
+        <p>Todos los precios publicados están expresados en moneda local e incluyen IVA. BS Bike Store se reserva el derecho de modificar precios sin previo aviso. La disponibilidad de los productos está sujeta al inventario existente. En caso de error en el precio publicado, nos contactaremos con el cliente antes de procesar el pedido.</p>
       </section>
 
       <section>
@@ -1807,7 +1707,7 @@ function TerminosModal({ onClose }: { onClose: () => void }) {
 
       <section>
         <h3 className="font-black text-[#1A1A1A] text-base mb-2">6. Envío y entrega</h3>
-        <p>Realizamos envíos a todo el territorio colombiano. El tiempo estimado de entrega es de 3 a 7 días hábiles desde la confirmación del pago. Los costos de envío se calculan en el momento del checkout. BS Bike Store no se hace responsable por demoras causadas por terceros (transportadoras, aduanas, desastres naturales o eventos de fuerza mayor).</p>
+        <p>Realizamos envíos a todo el territorio nacional. El tiempo estimado de entrega es de 3 a 7 días hábiles desde la confirmación del pago. Los costos de envío se calculan en el momento del checkout. BS Bike Store no se hace responsable por demoras causadas por terceros (transportadoras, aduanas, desastres naturales o eventos de fuerza mayor).</p>
       </section>
 
       <section>
@@ -1817,7 +1717,7 @@ function TerminosModal({ onClose }: { onClose: () => void }) {
 
       <section>
         <h3 className="font-black text-[#1A1A1A] text-base mb-2">8. Propiedad intelectual</h3>
-        <p>Todos los contenidos del sitio (imágenes, textos, logotipos, diseños) son propiedad de BS Bike Store o de sus respectivos titulares y están protegidos por las leyes de propiedad intelectual de Colombia. Queda prohibida su reproducción sin autorización escrita.</p>
+        <p>Todos los contenidos del sitio (imágenes, textos, logotipos, diseños) son propiedad de BS Bike Store o de sus respectivos titulares y están protegidos por las leyes de propiedad intelectual aplicables. Queda prohibida su reproducción sin autorización escrita.</p>
       </section>
 
       <section>
@@ -1827,7 +1727,7 @@ function TerminosModal({ onClose }: { onClose: () => void }) {
 
       <section>
         <h3 className="font-black text-[#1A1A1A] text-base mb-2">10. Legislación aplicable</h3>
-        <p>Estos Términos y Condiciones se rigen por las leyes de la República de Colombia, incluyendo la Ley 1480 de 2011 (Estatuto del Consumidor) y sus decretos reglamentarios. Cualquier disputa se resolverá ante los jueces y tribunales competentes de la ciudad de Bogotá D.C.</p>
+        <p>Estos Términos y Condiciones se rigen por la legislación de protección al consumidor aplicable. Cualquier disputa se resolverá ante los jueces y tribunales competentes del domicilio de BS Bike Store.</p>
       </section>
 
       <section>
@@ -1845,7 +1745,7 @@ function PrivacidadModal({ onClose }: { onClose: () => void }) {
 
       <section>
         <h3 className="font-black text-[#1A1A1A] text-base mb-2">1. Responsable del tratamiento</h3>
-        <p><strong>BS Bike Store S.A.S</strong>, con NIT 900.234.567-1, domiciliada en Bogotá D.C., Colombia, actúa como responsable del tratamiento de sus datos personales, en cumplimiento de la Ley 1581 de 2012 y el Decreto 1377 de 2013.</p>
+        <p><strong>BS Bike Store S.A.S</strong> actúa como responsable del tratamiento de sus datos personales, en cumplimiento de la normativa de protección de datos aplicable.</p>
       </section>
 
       <section>
@@ -1884,7 +1784,7 @@ function PrivacidadModal({ onClose }: { onClose: () => void }) {
 
       <section>
         <h3 className="font-black text-[#1A1A1A] text-base mb-2">6. Derechos del titular</h3>
-        <p>Como titular de sus datos personales, usted tiene derecho a: <strong>conocer</strong> los datos que tenemos sobre usted, <strong>actualizar</strong> y rectificar información inexacta, <strong>solicitar la supresión</strong> de sus datos cuando no sean necesarios, <strong>revocar</strong> el consentimiento otorgado, y <strong>presentar quejas</strong> ante la Superintendencia de Industria y Comercio (SIC).</p>
+        <p>Como titular de sus datos personales, usted tiene derecho a: <strong>conocer</strong> los datos que tenemos sobre usted, <strong>actualizar</strong> y rectificar información inexacta, <strong>solicitar la supresión</strong> de sus datos cuando no sean necesarios, <strong>revocar</strong> el consentimiento otorgado, y <strong>presentar quejas</strong> ante la autoridad de protección de datos competente.</p>
         <p className="mt-2">Para ejercer estos derechos, escríbanos a <span className="text-[#0D5C3A] font-semibold">privacidad@bsbikestore.com</span>.</p>
       </section>
 
@@ -1895,7 +1795,7 @@ function PrivacidadModal({ onClose }: { onClose: () => void }) {
 
       <section>
         <h3 className="font-black text-[#1A1A1A] text-base mb-2">8. Retención de datos</h3>
-        <p>Conservamos sus datos personales durante el tiempo necesario para cumplir con las finalidades descritas y las obligaciones legales aplicables (mínimo 5 años para datos contables y de facturación, según la ley colombiana).</p>
+        <p>Conservamos sus datos personales durante el tiempo necesario para cumplir con las finalidades descritas y las obligaciones legales aplicables (mínimo 5 años para datos contables y de facturación, según la ley aplicable).</p>
       </section>
 
       <section>
@@ -2185,7 +2085,7 @@ function CheckoutModal({
         </div>
         <div className="flex justify-between text-xs text-gray-500"><span>Envío</span><span className="text-[#0D5C3A] font-bold">Gratis</span></div>
         <div className="flex justify-between font-black text-[#0D5C3A] text-sm pt-1" style={{fontFamily:'Montserrat,sans-serif'}}>
-          <span>Total</span><span>${grandTotal.toLocaleString('es-CO')} COP</span>
+          <span>Total</span><span>${grandTotal.toLocaleString('es-CO')}</span>
         </div>
       </div>
     </div>
@@ -2251,22 +2151,12 @@ function CheckoutModal({
                       <input className={inputCls} value={form.direccion} onChange={e => setForm(f => ({...f, direccion: e.target.value}))} placeholder="Calle 80 # 12-34, Apto 501" />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Departamento</label>
-                      <select className={inputCls} value={form.departamento} onChange={e => setForm(f => ({...f, departamento: e.target.value, ciudad: ''}))}>
-                        <option value="">Seleccionar departamento...</option>
-                        {Object.keys(COLOMBIA_DEPTS).map(d => <option key={d} value={d}>{d}</option>)}
-                      </select>
+                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Departamento / Estado</label>
+                      <input className={inputCls} maxLength={80} value={form.departamento} onChange={e => setForm(f => ({...f, departamento: e.target.value}))} placeholder="Departamento o estado" />
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Ciudad *</label>
-                      {form.departamento && COLOMBIA_DEPTS[form.departamento] ? (
-                        <select className={inputCls} value={form.ciudad} onChange={e => setForm(f => ({...f, ciudad: e.target.value}))}>
-                          <option value="">Seleccionar ciudad...</option>
-                          {COLOMBIA_DEPTS[form.departamento].map(c => <option key={c} value={c}>{c}</option>)}
-                        </select>
-                      ) : (
-                        <input className={inputCls} value={form.ciudad} onChange={e => setForm(f => ({...f, ciudad: e.target.value}))} placeholder="Selecciona primero un departamento" />
-                      )}
+                      <input className={inputCls} maxLength={80} value={form.ciudad} onChange={e => setForm(f => ({...f, ciudad: e.target.value}))} placeholder="Ciudad" />
                     </div>
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Notas adicionales</label>
@@ -2277,7 +2167,7 @@ function CheckoutModal({
 
                 <div className="bg-[#0D5C3A]/5 border border-[#0D5C3A]/20 rounded-xl p-3 flex items-center gap-2">
                   <svg className="w-4 h-4 text-[#0D5C3A] flex-shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-                  <p className="text-xs text-[#0D5C3A] font-semibold">Envío gratis a todo Colombia · 3–7 días hábiles</p>
+                  <p className="text-xs text-[#0D5C3A] font-semibold">Envío gratis · 3–7 días hábiles</p>
                 </div>
 
                 <button
@@ -2363,7 +2253,7 @@ function CheckoutModal({
                   </div>
                   <div className="flex justify-between font-black text-[#1A1A1A] text-sm border-t border-gray-200 pt-2" style={{fontFamily:'Montserrat,sans-serif'}}>
                     <span>Total a pagar</span>
-                    <span className="text-[#0D5C3A]">${grandTotal.toLocaleString('es-CO')} COP</span>
+                    <span className="text-[#0D5C3A]">${grandTotal.toLocaleString('es-CO')}</span>
                   </div>
                 </div>
 
@@ -2434,7 +2324,7 @@ function CheckoutModal({
                   const margin = 14
                   const contentWidth = pageWidth - margin * 2
                   let y = 0
-                  const formatCop = (amount: number) => `$${amount.toLocaleString('es-CO')} COP`
+                  const formatCop = (amount: number) => `$${amount.toLocaleString('es-CO')}`
                   const drawTableHeader = (top: number) => {
                     pdf.setFillColor(13, 92, 58)
                     pdf.roundedRect(margin, top, contentWidth, 10, 2, 2, 'F')
@@ -2678,15 +2568,15 @@ function CheckoutModal({
                     <div className="px-5 py-3 bg-[#F4F4F5] space-y-1.5 text-xs">
                       <div className="flex justify-between text-gray-600">
                         <span>Subtotal (sin IVA)</span>
-                        <span>${subtotal.toLocaleString('es-CO')} COP</span>
+                        <span>${subtotal.toLocaleString('es-CO')}</span>
                       </div>
                       <div className="flex justify-between text-gray-600">
                         <span>IVA 19%</span>
-                        <span>${iva.toLocaleString('es-CO')} COP</span>
+                        <span>${iva.toLocaleString('es-CO')}</span>
                       </div>
                       <div className="flex justify-between font-black text-[#0D5C3A] text-sm pt-1.5 border-t border-gray-300">
                         <span>TOTAL DEL PEDIDO</span>
-                        <AnimatedNumber value={totalConIva} prefix="$" suffix=" COP" duration={1300} />
+                        <AnimatedNumber value={totalConIva} prefix="$" suffix="" duration={1300} />
                       </div>
                       <div className="flex justify-between text-gray-500 text-[11px] pt-1">
                         <span>Método de pago</span>
@@ -2728,7 +2618,7 @@ function CheckoutModal({
                 <OrderSummary />
                 <div className="mt-4 space-y-2 text-[11px] text-gray-400">
                   <div className="flex items-center gap-1.5"><svg className="w-3.5 h-3.5 text-[#0D5C3A]" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Pago 100% seguro SSL</div>
-                  <div className="flex items-center gap-1.5"><svg className="w-3.5 h-3.5 text-[#0D5C3A]" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Envío gratis a Colombia</div>
+                  <div className="flex items-center gap-1.5"><svg className="w-3.5 h-3.5 text-[#0D5C3A]" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Envío gratis</div>
                   <div className="flex items-center gap-1.5"><svg className="w-3.5 h-3.5 text-[#0D5C3A]" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M20 20v-7a4 4 0 0 0-4-4H4"/></svg>Devoluciones en 15 días</div>
                 </div>
               </div>
@@ -2988,7 +2878,7 @@ function MyOrdersModal({ onClose }: { onClose: () => void }) {
                     </li>
                   ))}
                 </ul>
-                <p className="text-right font-black text-[#0D5C3A]">${Number(order.total).toLocaleString('es-CO')} COP</p>
+                <p className="text-right font-black text-[#0D5C3A]">${Number(order.total).toLocaleString('es-CO')}</p>
               </article>
             ))}
           </div>
@@ -3074,9 +2964,7 @@ function AuthModal({
   const handleResetPassword = async () => {
     setError('')
     if (securityAnswer.trim().length < 3) return fail('La respuesta debe tener mínimo 3 caracteres.')
-    if (password.length < 8 || password.length > MAX_PASSWORD_CHARACTERS || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9\s]/.test(password)) {
-      return fail('La contraseña debe tener entre 8 y 72 caracteres, mayúscula, minúscula, número y carácter especial.')
-    }
+    if (!isValidPassword(password)) return fail(PASSWORD_RULE_MESSAGE)
     if (password !== confirmPwd) return fail('Las contraseñas no coinciden.')
     setSubmitting(true)
     try {
@@ -3103,7 +2991,7 @@ function AuthModal({
     if (!name.trim()) errors.name = 'El nombre es obligatorio.'
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = 'El correo no tiene un formato válido.'
     if (!/^\d{10}$/.test(phone)) errors.phone = 'El teléfono debe tener 10 dígitos numéricos.'
-    if (password.length < 8 || password.length > MAX_PASSWORD_CHARACTERS) errors.password = 'La contraseña debe tener entre 8 y 72 caracteres.'
+    if (!isValidPassword(password)) errors.password = PASSWORD_RULE_MESSAGE
     if (!securityQuestion) errors.securityQuestion = 'Selecciona una pregunta personal.'
     if (securityAnswer.trim().length < 3) errors.securityAnswer = 'La respuesta debe tener mínimo 3 caracteres.'
     if (password !== confirmPwd) errors.confirmPassword = 'Las contraseñas no coinciden.'
@@ -3257,7 +3145,7 @@ function AuthModal({
                       }
                     </button>
                   </div>
-                  <p className="mt-1 text-xs text-gray-500">Mínimo 8 caracteres, con mayúscula, minúscula, número y carácter especial.</p>
+                  <p className="mt-1 text-xs text-gray-500">{PASSWORD_RULE_HINT}</p>
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Confirmar contraseña</label>
@@ -3321,7 +3209,9 @@ function AuthModal({
                       }
                     </button>
                   </div>
-                  {fieldErrors.password && <p id="register-password-error" className="mt-1 text-xs text-red-600">{fieldErrors.password}</p>}
+                  {fieldErrors.password
+                    ? <p id="register-password-error" className="mt-1 text-xs text-red-600">{fieldErrors.password}</p>
+                    : <p className="mt-1 text-xs text-gray-500">{PASSWORD_RULE_HINT}</p>}
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Confirmar contraseña</label>
@@ -3769,10 +3659,16 @@ function AdminPanel({
     const category = newProduct.category.trim()
     const price = Number(newProduct.price.trim())
     const stock = newProduct.stock.trim() === '' ? 0 : Number(newProduct.stock.trim())
-    const maxPriceInteger = 4_294_967_295
-    if (name.length < 2 || name.length > 180 || !Number.isSafeInteger(price) || price <= 0 || price > maxPriceInteger
-      || !Number.isSafeInteger(stock) || stock < 0 || stock > MAX_PRODUCT_STOCK) {
-      window.alert('Ingresa un nombre, un precio entero mayor que cero y un inventario válido.')
+    if (name.length < 2 || name.length > 180) {
+      window.alert('El nombre debe tener entre 2 y 180 caracteres.')
+      return
+    }
+    if (!Number.isSafeInteger(price) || price < MIN_PRODUCT_PRICE || price > MAX_PRODUCT_PRICE) {
+      window.alert('El precio debe estar entre $10.000 y $100.000.000.')
+      return
+    }
+    if (!Number.isSafeInteger(stock) || stock < MIN_PRODUCT_STOCK || stock > MAX_PRODUCT_STOCK) {
+      window.alert('El stock debe estar entre 1 y 1.000 unidades.')
       return
     }
     const imageUrl = newProduct.imgPreview.trim() || getBikeCategoryImage(category)
@@ -3900,7 +3796,7 @@ function AdminPanel({
   const confirmOrderPayment = async (id: string): Promise<void> => {
     const order = orders.find((item) => item.id === id)
     if (!order || order.paymentStatus !== 'pending' || order.status === 'cancelado') return
-    const total = `$${order.total.toLocaleString('es-CO')} COP`
+    const total = `$${order.total.toLocaleString('es-CO')}`
     if (!window.confirm(`¿Confirmas que recibiste el pago de ${total} del pedido #${id}?`)) return
 
     setPaymentConfirmingOrderId(id)
@@ -3977,8 +3873,8 @@ function AdminPanel({
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newClient.email)) {
       return window.alert('Ingresa un correo electrónico válido.')
     }
-    if (newClient.password.length < 10 || newClient.password.length > 72) {
-      return window.alert('La contraseña debe contener entre 10 y 72 caracteres.')
+    if (!isValidPassword(newClient.password)) {
+      return window.alert(PASSWORD_RULE_MESSAGE)
     }
     if (newClient.phone.length < 7 || newClient.phone.length > 15) {
       return window.alert('El teléfono debe contener entre 7 y 15 dígitos.')
@@ -3996,7 +3892,7 @@ function AdminPanel({
     }
   }
 
-  const orderReportHeaders = ['Fecha', 'Pedido', 'Cliente', 'Correo', 'Productos', 'Ciudad', 'Método de pago', 'Total (COP)']
+  const orderReportHeaders = ['Fecha', 'Pedido', 'Cliente', 'Correo', 'Productos', 'Ciudad', 'Método de pago', 'Total']
   const allSalesOrders = orders.filter((order) => (orderStatuses[order.id] ?? order.status) !== 'cancelado')
   const salesOrders = allSalesOrders.filter((order) =>
     salesFilter === 'all' || (orderStatuses[order.id] ?? order.status) === 'entregado'
@@ -4013,11 +3909,11 @@ function AdminPanel({
     ...salesReportRows,
     [],
     ['Resumen de ventas'],
-    ['Ventas totales (COP)', salesRevenue],
+    ['Ventas totales', salesRevenue],
     ['Pedidos incluidos', salesOrders.length],
     [],
     ['INFORME DE CLIENTES'],
-    ['Cliente', 'Correo', 'Teléfono', 'Pedidos', 'Total gastado (COP)', 'Último pedido'],
+    ['Cliente', 'Correo', 'Teléfono', 'Pedidos', 'Total gastado', 'Último pedido'],
     ...clients.map((client) => [client.name, client.email, client.phone, client.orders, client.totalSpent, client.lastOrder ?? '']),
   ], `reportes-bike-store-${fileDate()}`)
   const filteredClients = clients.filter((c) =>
@@ -4061,7 +3957,7 @@ function AdminPanel({
   // ── Exportaciones Excel / PDF por sección ──
   const salesFilterLabel = salesFilter === 'all' ? 'Todas las ventas' : 'Ventas entregadas'
   const orderStatusOf = (order: (typeof orders)[number]) => formatOrderStatus(normalizeOrderStatus(orderStatuses[order.id] || order.status))
-  const ordersExportHeaders = [...orderReportHeaders.slice(0, 7), 'Estado', 'Total (COP)']
+  const ordersExportHeaders = [...orderReportHeaders.slice(0, 7), 'Estado', 'Total']
   const ordersExportRows = filteredOrders.map((order) => [
     order.date, order.id, order.client, order.email, order.product, order.city, order.payMethod, orderStatusOf(order), order.total,
   ])
@@ -4076,12 +3972,12 @@ function AdminPanel({
   const exportOrdersPdf = () => downloadReportPdf({
     title: 'Informe de pedidos', subtitle: ordersFilterLabel, filename: `pedidos-${fileDate()}`,
     sections: [{
-      summary: [['Pedidos', filteredOrders.length], ['Valor total (COP)', `$${filteredOrders.reduce((sum, order) => sum + order.total, 0).toLocaleString('es-CO')}`]],
+      summary: [['Pedidos', filteredOrders.length], ['Valor total', `$${filteredOrders.reduce((sum, order) => sum + order.total, 0).toLocaleString('es-CO')}`]],
       headers: ordersExportHeaders, rows: ordersExportRows, emptyMessage: 'No hay pedidos para este filtro.',
     }],
   })
 
-  const clientsExportHeaders = ['Cliente', 'Correo', 'Teléfono', 'Pedidos', 'Total gastado (COP)', 'Último pedido', 'Estado']
+  const clientsExportHeaders = ['Cliente', 'Correo', 'Teléfono', 'Pedidos', 'Total gastado', 'Último pedido', 'Estado']
   const clientsExportRows = (list: AdminClient[]) => list.map((client) => [
     client.name, client.email, client.phone, client.orders, client.totalSpent, client.lastOrder ?? '—', client.active ? 'Activo' : 'Inactivo',
   ])
@@ -4091,9 +3987,9 @@ function AdminPanel({
       {
         heading: 'Resumen de ventas',
         summary: [
-          ['Ventas registradas (COP)', `$${salesRevenue.toLocaleString('es-CO')}`],
+          ['Ventas registradas', `$${salesRevenue.toLocaleString('es-CO')}`],
           ['Pedidos incluidos', salesOrders.length],
-          ['Promedio por pedido (COP)', `$${Math.round(salesOrders.length ? salesRevenue / salesOrders.length : 0).toLocaleString('es-CO')}`],
+          ['Promedio por pedido', `$${Math.round(salesOrders.length ? salesRevenue / salesOrders.length : 0).toLocaleString('es-CO')}`],
           ['Clientes activos', clients.filter((client) => client.active).length],
         ],
       },
@@ -4106,12 +4002,12 @@ function AdminPanel({
   const exportClientsPdf = () => downloadReportPdf({
     title: 'Informe de clientes', subtitle: clientsFilter === 'all' ? 'Todos los clientes' : 'Clientes activos', filename: `clientes-${fileDate()}`,
     sections: [{
-      summary: [['Clientes', filteredClients.length], ['Total gastado (COP)', `$${filteredClients.reduce((sum, client) => sum + client.totalSpent, 0).toLocaleString('es-CO')}`]],
+      summary: [['Clientes', filteredClients.length], ['Total gastado', `$${filteredClients.reduce((sum, client) => sum + client.totalSpent, 0).toLocaleString('es-CO')}`]],
       headers: clientsExportHeaders, rows: clientsExportRows(filteredClients),
     }],
   })
 
-  const productsExportHeaders = ['ID', 'Producto', 'Categoría', 'Precio (COP)', 'Stock', 'Estado']
+  const productsExportHeaders = ['ID', 'Producto', 'Categoría', 'Precio', 'Stock', 'Estado']
   const productsExportRows = (list: AdminProduct[]) => list.map((product) => [
     product.id, product.name, product.category, product.price, product.stock,
     product.active ? 'Activo' : 'Inactivo',
@@ -4122,7 +4018,7 @@ function AdminPanel({
     sections: [{ summary: [['Productos', filteredProducts.length], ['Activos', filteredProducts.filter((product) => product.active).length]], headers: productsExportHeaders, rows: productsExportRows(filteredProducts) }],
   })
 
-  const inventoryExportHeaders = ['ID', 'Producto', 'Categoría', 'Stock', 'Nivel', 'Precio (COP)', 'Valor en stock (COP)']
+  const inventoryExportHeaders = ['ID', 'Producto', 'Categoría', 'Stock', 'Nivel', 'Precio', 'Valor en stock']
   const inventoryExportRows = filteredInventoryProducts.map((product) => [
     product.id, product.name, product.category, product.stock,
     product.stock === 0 ? 'Sin stock' : product.stock <= 3 ? 'Crítico' : 'Normal',
@@ -4154,7 +4050,7 @@ function AdminPanel({
 
   // Reporte general del dashboard: KPIs + notificaciones + stock crítico + clientes + ventas.
   const dashboardKpis: [string, string | number][] = [
-    ['Total ventas (COP)', `$${allSalesRevenue.toLocaleString('es-CO')}`],
+    ['Total ventas', `$${allSalesRevenue.toLocaleString('es-CO')}`],
     ['Pedidos totales', orders.length],
     ['Pedidos entregados', orders.filter((order) => normalizeOrderStatus(orderStatuses[order.id] || order.status) === 'entregado').length],
     ['Pedidos por atender', orders.filter((order) => isOrderAwaitingAttention({ ...order, status: orderStatuses[order.id] || order.status })).length],
@@ -4436,13 +4332,14 @@ function AdminPanel({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Precio (COP)</label>
-                      <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" min="1" required value={newProduct.price} onKeyDown={handleDigitsOnlyKeyDown} onChange={(e) => setNewProduct((p) => ({ ...p, price: digitsOnly(e.target.value) }))} placeholder="18900000" />
+                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Precio</label>
+                      <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={MAX_PRODUCT_PRICE_CHARACTERS} required value={newProduct.price} onKeyDown={handleDigitsOnlyKeyDown} onChange={(e) => setNewProduct((p) => ({ ...p, price: digitsOnly(e.target.value).slice(0, MAX_PRODUCT_PRICE_CHARACTERS) }))} placeholder="Ej: 18900000" />
+                      <p className="mt-1 text-xs text-gray-500">Mínimo $10.000 · máximo $100.000.000.</p>
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Stock</label>
-                      <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={MAX_PRODUCT_STOCK_CHARACTERS} required value={newProduct.stock} onKeyDown={handleDigitsOnlyKeyDown} onChange={(e) => setNewProduct((p) => ({ ...p, stock: digitsOnly(e.target.value).slice(0, MAX_PRODUCT_STOCK_CHARACTERS) }))} placeholder="Máximo 1.000 unidades" />
-                      <p className="mt-1 text-xs text-gray-500">Máximo 1.000 unidades.</p>
+                      <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={MAX_PRODUCT_STOCK_CHARACTERS} required value={newProduct.stock} onKeyDown={handleDigitsOnlyKeyDown} onChange={(e) => setNewProduct((p) => ({ ...p, stock: digitsOnly(e.target.value).slice(0, MAX_PRODUCT_STOCK_CHARACTERS) }))} placeholder="Ej: 10" />
+                      <p className="mt-1 text-xs text-gray-500">Mínimo 1 · máximo 1.000 unidades.</p>
                     </div>
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Foto del producto</label>
@@ -4686,7 +4583,7 @@ function AdminPanel({
                           </div>
                         </td>
                         <td className="px-4 py-3 text-xs text-gray-500">{p.category}</td>
-                        <td className="px-4 py-3 text-xs font-semibold text-[#1A1A1A]">${p.price.toLocaleString('es-CO')} COP</td>
+                        <td className="px-4 py-3 text-xs font-semibold text-[#1A1A1A]">${p.price.toLocaleString('es-CO')}</td>
                         <td className="px-4 py-3 font-black text-[#1A1A1A]">{p.stock}</td>
                         <td className="px-4 py-3">
                           <div className="w-24 bg-gray-100 rounded-full h-2">
@@ -4830,14 +4727,14 @@ function AdminPanel({
                     <input className={inputCls} aria-label="Nombre del cliente" placeholder="Nombre completo" value={newClient.name} onChange={(event) => setNewClient((client) => ({ ...client, name: event.target.value }))} />
                     <input className={inputCls} aria-label="Correo del cliente" type="email" placeholder="Correo electrónico" value={newClient.email} onChange={(event) => setNewClient((client) => ({ ...client, email: event.target.value }))} />
                     <input className={inputCls} aria-label="Teléfono del cliente" type="tel" inputMode="numeric" pattern="[0-9]{7,15}" maxLength={15} placeholder="Teléfono" value={newClient.phone} onKeyDown={handleDigitsOnlyKeyDown} onChange={(event) => setNewClient((client) => ({ ...client, phone: digitsOnly(event.target.value) }))} />
-                    <input className={inputCls} aria-label="Contraseña inicial" type="password" minLength={10} maxLength={MAX_PASSWORD_CHARACTERS} placeholder="Contraseña inicial (10 a 72 caracteres)" value={newClient.password} onChange={(event) => setNewClient((client) => ({ ...client, password: event.target.value }))} />
+                    <input className={inputCls} aria-label="Contraseña inicial" type="password" minLength={8} maxLength={MAX_PASSWORD_CHARACTERS} placeholder="Contraseña inicial (8 a 72, mayúscula, número y símbolo)" value={newClient.password} onChange={(event) => setNewClient((client) => ({ ...client, password: event.target.value }))} />
                   </div>
                   <label className="flex items-start gap-2 text-xs text-gray-600 my-4">
                     <input type="checkbox" checked={newClient.termsAccepted} onChange={(event) => setNewClient((client) => ({ ...client, termsAccepted: event.target.checked }))} className="mt-0.5 accent-[#0D5C3A]" />
                     El cliente confirma la aceptación de los términos y la política de privacidad.
                   </label>
                   <div className="flex gap-2">
-                    <button onClick={() => void saveClient()} disabled={!newClient.name || !newClient.email || newClient.phone.replace(/\D/g, '').length < 7 || newClient.password.length < 10 || !newClient.termsAccepted} className={btnPrimary + ' disabled:opacity-50'}>Guardar cliente</button>
+                    <button onClick={() => void saveClient()} disabled={!newClient.name || !newClient.email || newClient.phone.replace(/\D/g, '').length < 7 || !isValidPassword(newClient.password) || !newClient.termsAccepted} className={btnPrimary + ' disabled:opacity-50'}>Guardar cliente</button>
                     <button onClick={() => setShowAddClient(false)} className={btnOutline}>Cancelar</button>
                   </div>
                 </div>
@@ -4962,8 +4859,8 @@ function AdminPanel({
                   <h3 className="font-black text-sm text-[#1A1A1A] mb-4 uppercase tracking-wide">Resumen financiero</h3>
                   <div className="space-y-4">
                     {[
-                      { label: 'Ventas registradas', value: `$${salesRevenue.toLocaleString('es-CO')} COP`, highlight: true },
-                      { label: 'Promedio por pedido', value: `$${(salesOrders.length ? salesRevenue / salesOrders.length : 0).toLocaleString('es-CO', { maximumFractionDigits: 0 })} COP`, highlight: false },
+                      { label: 'Ventas registradas', value: `$${salesRevenue.toLocaleString('es-CO')}`, highlight: true },
+                      { label: 'Promedio por pedido', value: `$${(salesOrders.length ? salesRevenue / salesOrders.length : 0).toLocaleString('es-CO', { maximumFractionDigits: 0 })}`, highlight: false },
                       { label: 'Pedidos no cancelados', value: salesOrders.length, highlight: false },
                       { label: 'Clientes activos', value: clients.filter((client) => client.active).length, highlight: false },
                     ].map((r) => (
@@ -4996,7 +4893,7 @@ function AdminPanel({
                         </td>
                         <td className="px-4 py-3 text-xs text-gray-600">{order.product}</td>
                         <td className="px-4 py-3 text-xs font-semibold">{orderStatuses[order.id] ?? order.status}</td>
-                        <td className="px-4 py-3 text-xs font-black text-[#0D5C3A]">${order.total.toLocaleString('es-CO')} COP</td>
+                        <td className="px-4 py-3 text-xs font-black text-[#0D5C3A]">${order.total.toLocaleString('es-CO')}</td>
                       </tr>
                     ))}
                     {salesOrders.length === 0 && (
@@ -5107,7 +5004,7 @@ function AdminPanel({
                       </div>
                       <div className="grid grid-cols-2 gap-4">
                         <div>
-                          <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Total (COP)</label>
+                          <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Total</label>
                           <input className={inputCls} type="number" value={editOrderDraft.total} readOnly />
                         </div>
                         <div>
@@ -6613,7 +6510,7 @@ export default function App() {
             {heroImages.map((image, index) => (
               <div
                 key={image.src}
-                className={`hero__slide store-hero__image-panel ${image.leyenda ? 'hero__slide--leyenda' : ''}`}
+                className="hero__slide store-hero__image-panel"
                 data-hero-slide
                 role="group"
                 aria-roledescription="slide"
@@ -6628,14 +6525,6 @@ export default function App() {
                   decoding="async"
                   style={{ objectPosition: image.posicionFoco }}
                 />
-                {image.leyenda && (
-                  <div className="hero-legend-caption">
-                    <span className="hero-legend-caption__eyebrow"><ColombiaFlag className="colombia-flag--sm" /> Leyenda colombiana · {image.leyenda.pie}</span>
-                    <p className="hero-legend-caption__name">{image.leyenda.nombre}</p>
-                    <p className="hero-legend-caption__achievement">{image.leyenda.logro}</p>
-                    <p className="hero-legend-caption__credit">Foto: {image.leyenda.autor} · {image.leyenda.licencia} · Wikimedia Commons</p>
-                  </div>
-                )}
               </div>
             ))}
           </div>
@@ -6646,7 +6535,6 @@ export default function App() {
         <div className="store-hero__content max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl">
             <span className="store-hero__eyebrow mb-5 inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold uppercase tracking-[0.18em]">
-              <ColombiaFlag className="colombia-flag--sm" />
               DISEÑADAS PARA IR MÁS LEJOS
             </span>
             <h1
@@ -6663,7 +6551,6 @@ export default function App() {
               className="store-hero__description text-base sm:text-lg lg:text-xl leading-relaxed mb-8 sm:mb-10 max-w-xl"
             >
               Explora nuestra colección de bicicletas de ruta, montaña y urbanas de alto rendimiento.
-              Inspiradas en las montañas que forjaron a los escarabajos colombianos.
             </p>
             <div className="flex flex-wrap gap-4">
               <button
@@ -6685,21 +6572,6 @@ export default function App() {
           <button type="button" className="store-hero__scroll" onClick={() => scrollTo('productos')} aria-label="Ir al catálogo">
             <span />
           </button>
-          <div className="legends-ticker" aria-label="Orgullo colombiano: leyendas del ciclismo">
-            <div className="legends-ticker__track">
-              {[0, 1].map((copy) => (
-                <ul key={copy} className="legends-ticker__list" aria-hidden={copy === 1}>
-                  {LEYENDAS_COLOMBIA.map((item) => (
-                    <li key={item.nombre}>
-                      <ColombiaFlag className="colombia-flag--sm" />
-                      <strong>{item.nombre}</strong>
-                      <span>{item.logro}</span>
-                    </li>
-                  ))}
-                </ul>
-              ))}
-            </div>
-          </div>
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-2 lg:grid-cols-4 gap-6">
             {[
               { label: 'Modelos disponibles', value: 200, suffix: '+' },

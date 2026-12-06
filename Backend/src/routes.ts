@@ -28,14 +28,25 @@ const recoveryQuestions = [
   '¿Cuál fue el primer plato que aprendiste a cocinar por tu cuenta?',
 ] as const
 
+const MIN_PRODUCT_PRICE = 10_000
+const MAX_PRODUCT_PRICE = 100_000_000
+const MIN_PRODUCT_STOCK = 1
 const MAX_PRODUCT_STOCK = 1_000
 const MAX_PRODUCT_STOCK_CHARACTERS = String(MAX_PRODUCT_STOCK).length
+
+const passwordSchema = z.string()
+  .min(8, 'La contraseña debe tener mínimo 8 caracteres.')
+  .max(72, 'La contraseña no puede superar 72 caracteres.')
+  .regex(/[A-Z]/, 'Incluye una mayúscula.')
+  .regex(/[a-z]/, 'Incluye una minúscula.')
+  .regex(/[0-9]/, 'Incluye un número.')
+  .regex(/[^A-Za-z0-9\s]/, 'Incluye un carácter especial.')
 
 const registerSchema = z.object({
   name: z.string().trim().min(1, 'El nombre es obligatorio.').max(120, 'El nombre no puede superar 120 caracteres.'),
   email: z.string().trim().email('El correo ya está registrado o no tiene formato válido.').max(190, 'El correo no puede superar 190 caracteres.'),
   phone: z.string().regex(/^\d{10}$/, 'El teléfono debe tener 10 dígitos numéricos.'),
-  password: z.string().min(8, 'La contraseña debe tener mínimo 8 caracteres.').max(72, 'La contraseña no puede superar 72 caracteres.'),
+  password: passwordSchema,
   securityQuestion: z.enum(recoveryQuestions, { error: 'Selecciona una pregunta personal.' }),
   securityAnswer: z.string().trim().min(3, 'La respuesta debe tener mínimo 3 caracteres.').max(200, 'La respuesta no puede superar 200 caracteres.'),
   termsAccepted: z.literal(true, { error: 'Debes aceptar los términos y la política de privacidad.' }),
@@ -78,7 +89,7 @@ const productSchema = z.object({
   category: z.string().trim().min(2, 'La categoría es obligatoria.').max(80, 'La categoría no puede superar 80 caracteres.'),
   price: z.preprocess(
     (value) => typeof value === 'string' && value.trim() !== '' ? Number(value) : value,
-    z.number().int('El precio debe ser un número entero.').min(1, 'El precio debe ser mayor que cero.').max(Number.MAX_SAFE_INTEGER, 'El precio supera el máximo permitido.'),
+    z.number().int('El precio debe ser un número entero.').min(MIN_PRODUCT_PRICE, 'El precio mínimo es $10.000.').max(MAX_PRODUCT_PRICE, 'El precio máximo es $100.000.000.'),
   ),
   stock: z.union([
     z.number(),
@@ -300,13 +311,7 @@ router.post('/auth/reset-password', passwordRecoveryLimiter, asyncRoute(async (r
     email: z.string().trim().email().max(190),
     securityQuestion: z.enum(recoveryQuestions),
     securityAnswer: z.string().trim().min(3).max(200),
-    password: z.string()
-      .min(8, 'La contraseña debe tener mínimo 8 caracteres.')
-      .max(72, 'La contraseña no puede superar 72 caracteres.')
-      .regex(/[A-Z]/, 'Incluye una mayúscula.')
-      .regex(/[a-z]/, 'Incluye una minúscula.')
-      .regex(/[0-9]/, 'Incluye un número.')
-      .regex(/[^A-Za-z0-9\s]/, 'Incluye un carácter especial.'),
+    password: passwordSchema,
   }).parse(req.body)
   const [users] = await pool.execute<(RowDataPacket & { id: number; security_question: string | null; security_answer_hash: string | null })[]>(
     'SELECT id_user AS id, security_question_user AS security_question, security_answer_hash_user AS security_answer_hash FROM users WHERE email_user = ? AND active_user = 1 LIMIT 1',
@@ -743,7 +748,7 @@ router.post('/admin/clients', requireAuth, requireAdmin, asyncRoute(async (req, 
   const client = z.object({
     name: z.string().trim().min(2).max(120),
     email: z.string().trim().email().max(190),
-    password: z.string().min(10).max(72),
+    password: passwordSchema,
     phone: z.string().trim().min(7).max(30),
     termsAccepted: z.literal(true, { error: 'Debes registrar la aceptación de términos y privacidad.' }),
   }).parse(req.body)
@@ -841,6 +846,7 @@ router.get('/products/:id', asyncRoute(async (req, res) => {
 
 router.post('/products', requireAuth, requireAdmin, asyncRoute(async (req, res) => {
   const product = productSchema.parse(req.body)
+  if (product.stock < MIN_PRODUCT_STOCK) throw new HttpError(400, 'El inventario mínimo es 1 unidad.')
   const [result] = await pool.execute<ResultSetHeader>(
     'INSERT INTO products (name_products, category_products, price_products, stock_products, description_products, image_url_products, gallery_products, specs_products, badge_products, active_products) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [product.name, product.category, product.price, product.stock, product.description, product.imageUrl ?? null, JSON.stringify(product.gallery), JSON.stringify(product.specs), product.badge ?? null, product.active],
