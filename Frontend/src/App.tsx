@@ -1,3 +1,4 @@
+import { COLOMBIA_DEPTS } from './colombia'
 import React, { useState, useEffect, useLayoutEffect, useRef, useId } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { useGSAP } from '@gsap/react'
@@ -1987,7 +1988,8 @@ function CheckoutModal({
     if (!form.nombre.trim()) return 'Ingresa tu nombre completo'
     if (!form.telefono.trim() || form.telefono.replace(/\D/g, '').length < 7) return 'Ingresa un teléfono válido'
     if (!form.direccion.trim()) return 'Ingresa la dirección de entrega'
-    if (!form.ciudad.trim()) return 'Ingresa la ciudad'
+    if (!form.departamento) return 'Selecciona el departamento'
+    if (!form.ciudad.trim()) return 'Selecciona la ciudad'
     return ''
   }
 
@@ -2151,12 +2153,22 @@ function CheckoutModal({
                       <input className={inputCls} value={form.direccion} onChange={e => setForm(f => ({...f, direccion: e.target.value}))} placeholder="Calle 80 # 12-34, Apto 501" />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Departamento / Estado</label>
-                      <input className={inputCls} maxLength={80} value={form.departamento} onChange={e => setForm(f => ({...f, departamento: e.target.value}))} placeholder="Departamento o estado" />
+                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Departamento *</label>
+                      <select className={inputCls} value={form.departamento} onChange={e => setForm(f => ({...f, departamento: e.target.value, ciudad: ''}))}>
+                        <option value="">Seleccionar departamento...</option>
+                        {Object.keys(COLOMBIA_DEPTS).map(d => <option key={d} value={d}>{d}</option>)}
+                      </select>
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Ciudad *</label>
-                      <input className={inputCls} maxLength={80} value={form.ciudad} onChange={e => setForm(f => ({...f, ciudad: e.target.value}))} placeholder="Ciudad" />
+                      {form.departamento && COLOMBIA_DEPTS[form.departamento] ? (
+                        <select className={inputCls} value={form.ciudad} onChange={e => setForm(f => ({...f, ciudad: e.target.value}))}>
+                          <option value="">Seleccionar ciudad...</option>
+                          {COLOMBIA_DEPTS[form.departamento].map(c => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      ) : (
+                        <select className={inputCls} value="" disabled><option value="">Selecciona primero un departamento</option></select>
+                      )}
                     </div>
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Notas adicionales</label>
