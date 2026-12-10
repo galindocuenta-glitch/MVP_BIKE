@@ -38,6 +38,9 @@ import {
   getWheelImageFallback,
   handleImageFallback,
 } from './image-library'
+import { ADDRESS_ERROR, isValidAddress } from './address'
+import { AddressFields } from './AddressFields'
+import { composeAddress, EMPTY_ADDRESS } from './address-parts'
 import { apiRequest, ApiRequestError } from './api'
 import { downloadXlsx } from './xlsx'
 import {
@@ -1955,6 +1958,8 @@ function CheckoutModal({
   const [processing, setProcessing] = useState(false)
   const [formError, setFormError] = useState('')
   const [savedOrder, setSavedOrder] = useState<PersistedOrder | null>(null)
+  const [addressTouched, setAddressTouched] = useState(false)
+  const [addressParts, setAddressParts] = useState(EMPTY_ADDRESS)
 
   // Shipping form
   const [form, setForm] = useState({
@@ -1984,16 +1989,20 @@ function CheckoutModal({
   const inputCls = 'w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D5C3A]/30 focus:border-[#0D5C3A] transition-all'
   const errCls = 'border-red-400 bg-red-50'
 
+  const showAddressError = addressTouched && form.direccion.trim() !== '' && !isValidAddress(form.direccion)
+
   const validateShipping = () => {
     if (!form.nombre.trim()) return 'Ingresa tu nombre completo'
     if (!form.telefono.trim() || form.telefono.replace(/\D/g, '').length < 7) return 'Ingresa un teléfono válido'
     if (!form.direccion.trim()) return 'Ingresa la dirección de entrega'
+    if (!isValidAddress(form.direccion)) return ADDRESS_ERROR
     if (!form.departamento) return 'Selecciona el departamento'
     if (!form.ciudad.trim()) return 'Selecciona la ciudad'
     return ''
   }
 
   const handleNextStep = () => {
+    setAddressTouched(true)
     const err = validateShipping()
     if (err) { setFormError(err); return }
     setFormError('')
@@ -2149,8 +2158,14 @@ function CheckoutModal({
                       <input className={inputCls} type="tel" inputMode="numeric" pattern="[0-9]{7,15}" maxLength={15} value={form.telefono} onKeyDown={handleDigitsOnlyKeyDown} onChange={e => setForm(f => ({...f, telefono: digitsOnly(e.target.value)}))} placeholder="3102345678" />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Dirección de entrega *</label>
-                      <input className={inputCls} value={form.direccion} onChange={e => setForm(f => ({...f, direccion: e.target.value}))} placeholder="Calle 80 # 12-34, Apto 501" />
+                      <AddressFields
+                        value={addressParts}
+                        onChange={parts => { setAddressParts(parts); setForm(f => ({...f, direccion: composeAddress(parts)})) }}
+                        onLeave={() => setAddressTouched(true)}
+                        showError={showAddressError}
+                        inputClassName={inputCls}
+                        errorClassName={errCls}
+                      />
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Departamento *</label>

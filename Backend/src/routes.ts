@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs'
 import { createHash } from 'node:crypto'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise'
 import { z } from 'zod'
+import { ADDRESS_ERROR, isValidAddress } from './address.js'
 import { createToken, requireAdmin, requireAuth, type AuthUser } from './auth.js'
 import { pool } from './db.js'
 
@@ -122,7 +123,7 @@ const orderSchema = z.object({
     phone: z.string().trim().min(7).max(30),
     department: z.string().trim().min(2).max(100),
     city: z.string().trim().min(2).max(100),
-    address: z.string().trim().min(5).max(240),
+    address: z.string().trim().max(240).refine(isValidAddress, ADDRESS_ERROR),
     notes: z.string().trim().max(500).optional(),
   }),
 })
